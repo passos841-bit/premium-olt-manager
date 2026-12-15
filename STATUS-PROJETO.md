@@ -27,3 +27,7 @@ frontend/ contém 18 vistas em módulos ES e CSS responsivo, temas e ícones loc
 ## Fase 5 • Simulação e segurança
 
 Três variantes versionadas, validação e reconstrução da prévia com parsers, nomes restritos, revisão pelo operador e reserva local de cinco minutos. IDs e seriais em uso são bloqueados. Não existe caminho de execução real. Ajustes posteriores à revisão independente distinguiram falha de transporte confirmada de estado desconhecido, tornaram o cadastro e sua auditoria atômicos e corrigiram a rotação de conjuntos inválidos. Falhas de gravação de estado podem ficar em memória até a recuperação do banco e se perder num reinício. A suíte ZTE isolada chegou a 26 testes aprovados.
+
+## Fase 6 • premium-olt-mcp
+
+Implementados transporte stdio em premium/mcp.py e launcher local scripts/premium-olt-mcp. Três testes de integração em tests/test_mcp.py passaram. Verificadas as 16 ferramentas de operador, 15 de leitor, rejeição de nomes e argumentos extras, handshake e ausência de SSH e reserva pelo MCP. Não foi criado acesso SQL direto por ferramenta MCP. Nenhum registro em serviço externo.
