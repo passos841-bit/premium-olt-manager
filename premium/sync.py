@@ -7,7 +7,9 @@ from . import settings
 from .db import Conflict, DatabaseError, now_iso
 from .zte import TransportError
 
-BATCH = 5
+# ONUs com detalhe lido por ciclo óptico. Medido em 15/12/2026: ≈1,8 s por ONU,
+# então 15 ONUs somam ≈27 s de uma sessão única a cada optical_interval.
+BATCH = 15
 
 
 class Scheduler:
@@ -38,9 +40,17 @@ class Scheduler:
             self.db.audit(actor, "sync.request", oid)
             self.active.add(oid)
             self.next_try[oid] = time.time() + olt["interval"]
-            thread = threading.Thread(target=self.run, args=(olt,), name="sync-" + oid, daemon=True)
+            thread = threading.Thread(target=self.run, args=(olt, self._kind(olt)), name="sync-" + oid, daemon=True)
             thread.start()
             return thread
+
+    @staticmethod
+    def _kind(olt):
+        """Ciclo óptico (Rx em lote e detalhes) quando vence optical_interval; senão só estado."""
+        last = olt.get("last_optical")
+        if not last or time.time() >= datetime.fromisoformat(last).timestamp() + olt.get("optical_interval", 1800):
+            return "optical"
+        return "state"
 
     def _report_failure(self, oid, error, *, offline=False):
         at = now_iso()
@@ -51,8 +61,18 @@ class Scheduler:
             with self.guard:
                 self.pending_failures[oid] = (at, error, offline)
 
-    def run(self, olt):
+    def _measure(self, oid, kind, started, sample, ok):
+        metrics = (sample or {}).get("metrics", {})
+        try:
+            self.inventory.record_run(oid, kind, metrics.get("seconds", time.monotonic() - started),
+                                      metrics.get("commands", 0), len((sample or {}).get("onus", [])), ok)
+        except (DatabaseError, ValueError):
+            pass  # A medição nunca interfere na coleta.
+
+    def run(self, olt, kind="optical"):
         oid = olt["id"]
+        optical = kind == "optical"
+        started, sample = time.monotonic(), None
         try:
             try:
                 device, login, enable = self.load(olt)
@@ -61,18 +81,24 @@ class Scheduler:
                 return
             previous = self.inventory.snapshot(oid)
             cursor = olt.get("cursor", 0)
-            sample = self.collect(device, login, enable, previous, cursor=cursor, batch=BATCH)
+            sample = self.collect(device, login, enable, previous, cursor=cursor,
+                                  batch=BATCH if optical else 0, rx=optical)
             if sample.get("partial") or not sample.get("ports") or not sample.get("cards"):
                 raise ValueError("Coleta incompleta")
-            self.inventory.merge(oid, sample, cursor=(cursor + BATCH) % max(1, len(sample["onus"])))
+            self.inventory.merge(oid, sample, cursor=(cursor + BATCH) % max(1, len(sample["onus"])),
+                                 optical=optical)
+            self._measure(oid, kind, started, sample, True)
         except TransportError:
+            self._measure(oid, kind, started, None, False)
             self._report_failure(oid, "Conexão SSH indisponível.", offline=True)
         except DatabaseError:
             self._report_failure(oid, "Coleta interrompida por falha no banco de dados.")
         except ValueError:
+            self._measure(oid, kind, started, None, False)
             self._report_failure(oid, "Resposta incompleta ou incompatível com o inventário esperado.")
         except Exception:
             # Never log tracebacks from interactive SSH or secret loading.
+            self._measure(oid, kind, started, None, False)
             self._report_failure(oid, "Coleta interrompida. Verifique autenticação, chave e prompt da CLI.")
         finally:
             with self.guard:

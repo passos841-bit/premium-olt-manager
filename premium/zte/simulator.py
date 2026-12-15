@@ -49,6 +49,9 @@ gpon-onu_1/8/1:1 TEST00000001 unknown""",
                 f"{index} HGU-MITRA/ASKY sn SN:{sn} ready\n")
             self.responses["show gpon onu state gpon-olt_1/8/1"] += (
                 f"{index} enable enable operation working\n")
+            self.responses["show pon power onu-rx gpon-olt_1/8/1"] = self.responses.get(
+                "show pon power onu-rx gpon-olt_1/8/1", "Onu                 Rx power   \n"
+                "------------------------------------\n") + f"{index}    {rx:.3f}(dbm)\n"
             self.responses[f"show running-config interface {index}"] = f"""interface {index}
  name LAB-{oid}
  description none

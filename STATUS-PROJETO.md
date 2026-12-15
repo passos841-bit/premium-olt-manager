@@ -101,3 +101,31 @@ Validação: coleta real somente de leitura (comandos da lista permitida), 279 O
 Observação: tentativas de login reais nesta fase foram poucas e sequenciais (sem falha de autenticação). A coleta automática continua respeitando o intervalo de 900 s.
 
 Retomada: `cd /root/premium-olt-manager && python3 -m unittest discover -v && node tests/frontend.test.mjs && docker compose exec panel python -m premium status`
+
+## Fase 14 • Coleta óptica em lote, ciclos separados e validação com dados reais • 15/12/2026
+
+O responsável validou o painel no navegador: 279 ONUs, 234 online, 45 offline (18 LOS e 27 DyingGasp) e totais por porta iguais ao histórico. READ_ONLY=true mantido. Nenhuma escrita na OLT, MikroTik, VPN ou clientes. Banco preservado (backup verificado antes da migração 002).
+
+**1. Comando em lote.** `show pon power onu-rx gpon-olt_X` (somente leitura) foi testado em uma porta pequena (1/8/6, 2,4 s) e na maior (1/8/1, 52 ONUs, 13,2 s) e devolve o Rx de todas as ONUs da porta, com `N/A` para ONUs fora de operação. `show pon power attenuation gpon-olt_X` foi recusado pela CLI (sem efeito). O novo comando entrou no executor como correspondência integral, por porta. Só traz ONU Rx. TX, Rx da OLT e atenuações continuam por ONU. Rx em lote contra individual em 22 ONUs: diferença máxima de 0,146 dB (leituras em horários diferentes). Detalhes em COMANDOS-ZTE.md.
+
+**2. Impacto medido, antes de mexer em frequência.** Por ONU, 3 comandos de detalhe ≈1,7 s (óptico ≈1,0 s). Ciclo de estado: 43 comandos, 27 s. Ciclo óptico (estrutura, Rx de todas as portas e 15 ONUs de detalhe): 97 comandos, 117 s. Com 900 s e 1800 s, a sessão ocupa cerca de 8% do tempo (144 s a cada 30 min), uma sessão por vez, sem concorrência. Antes eram ≈4,9%, mas só 5 ONUs de detalhe por ciclo e Rx de cada ONU a cada ≈14 h. Agora todas as ONUs têm Rx a cada 30 min. Cada ciclo é gravado na tabela `runs` (migração 002) e aparece no painel com média, comandos e ocupação em 24 h. Não aumentei nenhuma frequência.
+
+**3. Estado e óptico separados.** `interval` (estado, 900 s, mín. 300) e `optical_interval` (óptico e detalhes, 1800 s, mín. 600), por OLT e editáveis no cadastro. Confirmado em produção: o ciclo de estado automático das 20:21 rodou sozinho (27 s) sem alterar `last_optical` nem o rodízio.
+
+**4. Progresso.** Painel (dashboard), API (`olts[].progress` e `impact`) e MCP (`get_sync_status`) mostram detalhes lidos/total, pendentes, estimativa e cobertura de Rx. A importação única dos 249 detalhes restantes foi feita em 2 sessões sequenciais (≈310 s cada, ≈1,7 s por ONU) para permitir a validação, e já consta na tabela `runs` (elevam a média óptica das primeiras 24 h). Sem ela, o rodízio levaria ≈8,5 h.
+
+**5. Sinal.** `signal_class` calculada no servidor: normal, crítico (Rx ≤ limite ou LOS), não consultado (working sem leitura) e indisponível (DyingGasp, offline, sem coleta atual). Dados reais: 226 normal, 26 crítico (17 LOS e 9 working abaixo de -27 dBm), 0 não consultado, 27 indisponível. Os alarmes `signal` e `degradation` passam a usar o Rx em lote.
+
+**6. Validação dos dados reais** (`docker compose exec panel python -m premium validate`, sem nomes nem seriais no relatório). 279/279 com detalhe. Modelos 231, 30, 12, 3, 1, 1, 1, iguais ao histórico. VLANs de rede em uso 10, 908 e 1107 a 1112. Perfis SMARTOLT-1G (272), 200M (4), 300M (2) e 400M (1), todos existentes no catálogo e no sentido correto. Templates veip-v1 241, flow-v1 37 e flow-1ge-v1 1. Um serviço por ONU. Aprovado, sem problemas estruturais. Aviso: 14 posições com nome repetido em mais de uma ONU, a conferir pelo responsável (podem ser o mesmo cliente com duas ONUs). `premium compare`: 279 = 279, 0 diferenças de PON ou modelo.
+
+**7. Telas.** `node tests/browser.cjs` (fixtures): 18 telas aprovadas. `tests/browser_real.cjs` com cópia local temporária do inventário real, sem senha nem conta real (apagada depois): 18 telas sem erro de console nem texto inválido (`undefined`, `NaN`, `[object Object]`), ONUs 279, portas 16, modelos 18, VLANs 17, perfis 14, alarmes 53, filtros de estado e sinal com totais corretos, CSV com 279 linhas, formulário com `optical_interval`, modo móvel. Único aviso do Chrome: cancelamento do corpo do 401 inicial de `/api/me`, filtrado no teste por ser esperado.
+
+**8. MCP com dados reais** (launcher oficial, token de leitor): 15 ferramentas, todas readOnlyHint, sem simulate_provisioning para o leitor; 279 ONUs, 16 portas, 7 placas, 17 VLANs, 14 perfis, 18 modelos, 0 pendentes; sinal por classe correto; recusa de `sync`, `ssh`, argumentos extras, serial e olt_id inválidos.
+
+**9. Provisionamento só em simulação** com o catálogo real (pendência sintética em cópia em memória, banco e auditoria inalterados): veip-v1 (17 comandos), flow-v1 (26) e flow-1ge-v1 (23). Os 66 comandos de prévia foram recusados pelo executor, nenhuma conexão aberta. 12 recusas corretas (ID ocupado, serial duplicado ou de referência, VLAN não configurada, perfil inexistente ou no sentido errado, modelo desconhecido, ONT-1GE com flow-v1, porta desativada, sem pendência, template inexistente, inventário desatualizado).
+
+**Testes.** 84 testes Python (1 de PostgreSQL ignorado) e 11 de 11 do frontend. Novos: tests/test_cycles.py (14), fixtures reais de rx_power, baseinfo, TCONT e prompt do paginador.
+
+**Pendências.** Conferir os 14 nomes repetidos. Rodar o teste de PostgreSQL de integração (ignorado). Acompanhar a média real dos ciclos após 24 h sem a importação única antes de qualquer mudança de frequência. O histórico gráfico de Rx ainda só recebe as leituras individuais (o lote não grava série).
+
+Comando de retomada: `cd /root/premium-olt-manager && python3 -m unittest discover -v && node tests/frontend.test.mjs && docker compose exec panel python -m premium status && docker compose exec panel python -m premium validate`

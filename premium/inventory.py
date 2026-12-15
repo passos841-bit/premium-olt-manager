@@ -13,7 +13,7 @@ from .db import Conflict, Database, now_iso, safe_detail
 
 _OLT_KEYS = set(
     "id name host ssh_port username fingerprint legacy timeout manufacturer model driver "
-    "interval enabled rx_limit delta_limit optical_class max_onus".split()
+    "interval optical_interval enabled rx_limit delta_limit optical_class max_onus".split()
 )
 _IDENTITY = ("host", "ssh_port", "username", "driver", "manufacturer", "model", "fingerprint", "legacy")
 _CATALOG = {
@@ -27,7 +27,7 @@ _CATALOG = {
 _ONU_KEYS = (
     "rack pon onu_id serial model physical_model name description user_vlan vlan upload "
     "download template admin state omcc config olt_rx olt_tx onu_rx onu_tx up_loss down_loss "
-    "optical_at"
+    "optical_at rx_dbm"
 )
 _OPTICAL = "onu_rx onu_tx olt_rx olt_tx up_loss down_loss".split()
 _PROTECTED = {"INVP0000A002", "MSTC0000A003"}
@@ -72,8 +72,10 @@ def _summary(row):
         observed = datetime.fromisoformat(row["last_sync"] if status == "online" else row["last_attempt"])
         if datetime.now(timezone.utc) - observed > timedelta(seconds=2 * value["interval"]):
             status = "unknown"
+    # Cadastros anteriores à separação dos ciclos não têm optical_interval.
+    value.setdefault("optical_interval", max(1800, value["interval"]))
     return dict(value, status=status, cursor=row["next_cursor"], last_sync=row["last_sync"],
-                last_attempt=row["last_attempt"], error=row["error"])
+                last_attempt=row["last_attempt"], last_optical=row["last_optical"], error=row["error"])
 
 
 def _validate_snapshot(snapshot):
@@ -149,6 +151,19 @@ def _record(tx, olt_id, at, kind, **data):
                uuid.uuid4().hex, olt_id, data.get("serial"), at, kind, _encode(data))
 
 
+def signal_class(sample, limit):
+    """normal, critical, not_queried (nunca consultada) ou unavailable (ONU sem sinal medível)."""
+    state = sample.get("state")
+    if state == "LOS":
+        return "critical"
+    if state != "working":
+        return "unavailable"
+    rx = sample.get("rx_dbm") if sample.get("rx_dbm") is not None else sample.get("onu_rx")
+    if rx is None:
+        return "not_queried"
+    return "critical" if limit is not None and rx <= limit else "normal"
+
+
 def _history(tx, olt_id, kind=None, serial=None, limit=200):
     clause, value = ("serial=?", serial) if serial else ("kind=?", kind)
     rows = tx.all("SELECT at,kind,payload FROM history WHERE olt_id=? AND " + clause +
@@ -209,11 +224,20 @@ def _observe(tx, olt, at, alarms, previous, new):
         measured = new.get("optical_at") or at
         current.update(sample, optical_at=measured)
         _record(tx, olt["id"], measured, "optical", serial=serial, pon=pon, **sample)
-        rx, prior = sample["onu_rx"], previous.get("onu_rx")
+        rx, rx_at = sample["onu_rx"], measured
+    elif new.get("rx_dbm") is not None:
+        # Rx em lote (um comando por porta). Só a potência recebida, nunca
+        # mistura os demais campos da amostra óptica atômica.
+        rx, rx_at = new["rx_dbm"], at
+    else:
+        rx = rx_at = None
+    if rx is not None:
+        prior = previous.get("rx_dbm", previous.get("onu_rx"))
+        current.update(rx_dbm=rx, rx_at=rx_at)
         limit, delta = olt.get("rx_limit"), olt.get("delta_limit")
-        if rx is not None and limit is not None:
+        if limit is not None:
             alarms.set("signal", rx <= limit, serial, pon)
-        if rx is not None and prior is not None and delta is not None:
+        if prior is not None and delta is not None:
             alarms.set("degradation", prior - rx >= delta, serial, pon)
     return current
 
@@ -272,6 +296,7 @@ class Inventory:
     def snapshot(self, olt_id):
         with self.db.transaction() as tx:
             olt = _olt(tx, olt_id)
+            limit = _summary(olt).get("rx_limit")
             stale = _summary(olt)["status"] != "online"
             catalog = {k: [] for k in _CATALOG}
             catalog.update(json.loads(olt["catalog"]))
@@ -284,6 +309,7 @@ class Inventory:
                 if sample["stale"]:
                     sample["state"] = "unknown"
                     sample["optical_stale"] = True
+                sample["signal_class"] = signal_class(sample, limit)
                 onus.append(sample)
             history = []
             for kind in ("availability", "state", "optical"):
@@ -302,7 +328,7 @@ class Inventory:
             _olt(tx, olt_id)
             return _history(tx, olt_id, serial=serial.upper(), limit=1000)
 
-    def merge(self, olt_id, snapshot, cursor=0):
+    def merge(self, olt_id, snapshot, cursor=0, optical=True):
         catalog, incoming = _validate_snapshot(snapshot)
         with self.db.transaction(write=True) as tx:
             tx.lock("inventory")
@@ -329,10 +355,49 @@ class Inventory:
             _apply_usage(catalog, merged)
             _record(tx, olt_id, at, "availability", state="online",
                     online=sum(onu["state"] == "working" for onu in merged), total=len(merged))
-            tx.execute(
-                "UPDATE olts SET status='online',last_sync=?,last_attempt=?,error=NULL,"
-                "next_cursor=?,catalog=? WHERE id=?", at, at, cursor, _encode(catalog), olt_id,
-            )
+            if optical:
+                tx.execute(
+                    "UPDATE olts SET status='online',last_sync=?,last_attempt=?,error=NULL,"
+                    "next_cursor=?,last_optical=?,catalog=? WHERE id=?",
+                    at, at, cursor, at, _encode(catalog), olt_id,
+                )
+            else:
+                # Ciclo de estado: não avança o rodízio nem a marca do ciclo óptico.
+                tx.execute(
+                    "UPDATE olts SET status='online',last_sync=?,last_attempt=?,error=NULL,"
+                    "catalog=? WHERE id=?", at, at, _encode(catalog), olt_id,
+                )
+
+    def record_run(self, olt_id, kind, seconds, commands, onus, ok):
+        """Duração e número de comandos de cada ciclo, para medir o impacto na OLT."""
+        if kind not in ("state", "optical"):
+            raise ValueError("Tipo de ciclo inválido.")
+        at = now_iso()
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="microseconds")
+        with self.db.transaction(write=True) as tx:
+            _olt(tx, olt_id)
+            tx.execute("INSERT INTO runs(run_id,olt_id,at,kind,seconds,commands,onus,ok) VALUES(?,?,?,?,?,?,?,?)",
+                       uuid.uuid4().hex, olt_id, at, kind, float(seconds), int(commands), int(onus), int(bool(ok)))
+            tx.execute("DELETE FROM runs WHERE olt_id=? AND at<?", olt_id, cutoff)
+
+    def impact(self, olt_id):
+        """Resumo das últimas 24 h por tipo de ciclo. O tempo de sessão sobre 24 h é a ocupação da OLT."""
+        since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="microseconds")
+        with self.db.transaction() as tx:
+            rows = tx.all("SELECT at,kind,seconds,commands,onus,ok FROM runs WHERE olt_id=? AND at>=? "
+                          "ORDER BY at", olt_id, since)
+        result = {}
+        for kind in ("state", "optical"):
+            ok = [r for r in rows if r["kind"] == kind and r["ok"]]
+            result[kind] = dict(
+                runs=len(ok), failed=sum(1 for r in rows if r["kind"] == kind and not r["ok"]),
+                avg_seconds=round(sum(r["seconds"] for r in ok) / len(ok), 1) if ok else None,
+                max_seconds=round(max((r["seconds"] for r in ok), default=0), 1) if ok else None,
+                avg_commands=round(sum(r["commands"] for r in ok) / len(ok)) if ok else None,
+                last_at=ok[-1]["at"] if ok else None)
+        busy = sum(r["seconds"] for r in rows)
+        result["busy_percent"] = round(busy / 86400 * 100, 2)
+        return result
 
     def failure(self, olt_id, error, *, offline=False, at=None):
         with self.db.transaction(write=True) as tx:

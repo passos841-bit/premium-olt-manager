@@ -58,15 +58,41 @@ test('mostra ausência de coleta e diferencia estados antigos de medições atua
   const data = prepare(old)
   assert.equal(data.onus[0].last_state,'working')
   assert.equal(data.onus[0].state,'unknown')
-  assert.equal(data.onus[0].signal,'Desatualizado')
+  assert.equal(data.onus[0].signal,'Indisponível')
   assert.equal(data.ports[0].working,0)
   old.olts[0].status = 'online'
-  old.onus[0].optical_stale = true
-  old.onus[0].onu_rx = -39
-  old.onus[1].onu_rx = -39
+  // A classificação é calculada no servidor. O painel só a traduz.
+  old.onus[0].signal_class = 'not_queried'
+  old.onus[1].signal_class = 'critical'
   const partiallyFresh = prepare(old)
-  assert.equal(partiallyFresh.onus[0].signal,'Desatualizado')
+  assert.equal(partiallyFresh.onus[0].signal,'Não consultado')
   assert.equal(partiallyFresh.onus[1].signal,'Crítico')
+  old.onus[1].signal_class = 'normal'
+  old.onus[1].rx_dbm = -21.5
+  const normal = prepare(old).onus[1]
+  assert.equal(normal.signal,'Normal')
+  assert.equal(normal.rx,-21.5)
+})
+
+test('mostra andamento da importação, impacto e intervalos separados', () => {
+  const fixture = structuredClone(snapshot)
+  const olt = fixture.olts[0]
+  olt.optical_interval = 1800
+  olt.progress = {total:279, detailed:100, remaining:179, batch:15, rx_read:279, cycles_left:12, eta_seconds:21600,
+    lap_seconds:34200, signal:{normal:230, critical:3, not_queried:20, unavailable:26}}
+  olt.impact = {state:{runs:96, failed:0, avg_seconds:35.1, max_seconds:40, avg_commands:36, last_at:null},
+    optical:{runs:0, failed:0, avg_seconds:null, max_seconds:null, avg_commands:null, last_at:null}, busy_percent:3.9}
+  const out = dashboard(prepare(fixture),{}).markup
+  assert.match(out,/Detalhes individuais/)
+  assert.match(out,/100 \/ 279/)
+  assert.match(out,/179 pendentes/)
+  assert.match(out,/Estado a cada/)
+  assert.match(out,/óptico a cada 30 min/)
+  assert.match(out,/ocupa 3,9% do tempo/)
+  assert.match(out,/20 não consultado/)
+  assert.doesNotMatch(out,/\[object Object\]|undefined|NaN|Infinity/)
+  const form = oltForm(olt,user).markup
+  assert.match(form,/name="optical_interval"/)
 })
 
 test('filtros compostos e contagem de serviços em duas VLANs', () => {

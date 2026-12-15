@@ -102,3 +102,20 @@ Validar o estado real antes de decidir qualquer recuperação.
 A expressão fechada em premium/zte/driver.py valida a linha inteira antes de abrir o terminal. Nem o navegador nem o MCP recebem um executor genérico. A entrada em enable pertence somente ao diálogo de autenticação. O coletor utiliza leituras selecionadas de acordo com placa, PON, estado e cursor. O show running-config completo é processado em memória apenas para a lista de VLANs e não é preservado. A sintaxe de versão continua sem confirmação. Nenhum comando alternativo foi acrescentado.
 
 A sessão simulada cobre os prompts e exemplos conhecidos. Para aceitar a integração, comparar as respostas reais sanitizadas das revisões locais de firmware sem despejar a configuração completa em arquivos, chamados, chats ou logs.
+
+## Consulta óptica em lote (comprovada em 15/12/2026)
+
+`show pon power onu-rx gpon-olt_1/8/N` devolve, em um único comando, a potência de recepção de todas as ONUs da porta. Formato real da V4.8.35: cabeçalho `Onu  Rx power`, linha separadora e uma linha por ONU, `gpon-onu_1/8/N:ID  -24.400(dbm)`. ONUs fora de operação aparecem como `N/A`. Não há linha de total. Validada na porta 1/8/6 (5 ONUs, 2,4 s) e na 1/8/1 (52 ONUs, 13,2 s).
+
+Entrega só ONU Rx. TX da ONU, Rx da OLT e atenuações continuam vindo de `show pon power attenuation gpon-onu_X:Y`, por ONU, em rodízio. `show pon power attenuation gpon-olt_X` foi testado e a CLI o recusa (erro de sintaxe, sem efeito). O comando em lote está no executor como correspondência integral, uma porta por vez. Diferença medida entre as duas leituras, em 22 ONUs lidas em horários diferentes: no máximo 0,146 dB.
+
+## Custo medido por comando (AMARO, sessão única, com 0,5 s de intervalo mínimo)
+
+| Comando | Tempo |
+|---|---|
+| show card | ≈3,5 s |
+| porta: config, baseinfo, state | ≈0,4 / 0,6 / 0,7 s |
+| ONU: interface, OMCI, atenuação | ≈0,3 / 0,5 / 1,0 s (≈1,7 s por ONU no total) |
+| Rx em lote por porta | ≈0,25 s por ONU |
+
+Ciclo de estado (estrutura e estados): 43 comandos, ≈27 s. Ciclo óptico (estado, Rx em lote e 15 ONUs de detalhe): 97 comandos, ≈117 s. Importação única dos 249 detalhes restantes: 2 sessões, ≈310 s cada.

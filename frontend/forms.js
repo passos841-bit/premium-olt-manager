@@ -76,7 +76,8 @@ export function oltForm(olt={}) {
       ${input('username','Usuário SSH',olt.username,html`autocomplete="off" maxlength="32" ${fixed}`)}
       ${input('fingerprint','Chave do servidor (SHA256)',olt.fingerprint,html`pattern="SHA256:[a-zA-Z0-9+\\/]{43}" ${fixed}`)}
       ${numeric('timeout','Timeout (s)',olt.timeout ?? 10,3,60)}
-      ${numeric('interval','Intervalo de coleta (s)',olt.interval ?? 900,300,86400)}
+      ${numeric('interval','Atualização do estado (s)',olt.interval ?? 900,300,86400)}
+      ${numeric('optical_interval','Coleta óptica e detalhes (s)',olt.optical_interval ?? 1800,600,86400)}
       ${numeric('max_onus','ONUs por porta',olt.max_onus ?? 128,1,128)}
       ${input('optical_class','Classe óptica',olt.optical_class,html`maxlength="40"`)}
       ${numeric('rx_limit','Limiar ONU Rx (dBm)',olt.rx_limit ?? '',-45,0,.1)}
@@ -90,7 +91,7 @@ export function oltForm(olt={}) {
 export function oltBody(form) {
   const fields = form.elements
   const body = Object.fromEntries(new FormData(form))
-  for (const key of ['ssh_port','timeout','interval','max_onus','rx_limit','delta_limit']) body[key] = Number(body[key])
+  for (const key of ['ssh_port','timeout','interval','optical_interval','max_onus','rx_limit','delta_limit']) body[key] = Number(body[key])
   return {...body, legacy:fields.legacy.checked, enabled:fields.enabled.checked, manufacturer:'ZTE', model:'C300', driver:'zte-c300'}
 }
 

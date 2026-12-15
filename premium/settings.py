@@ -15,7 +15,7 @@ TEMPLATES = json.loads((ROOT / "templates.json").read_text(encoding="utf-8"))
 AMARO = dict(id="amaro", name="OLT-ZTE-COND-AMARO", manufacturer="ZTE", model="C300",
              host="192.0.2.10", ssh_port=22, username="usuario-olt", driver="zte-c300",
              fingerprint="SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-             legacy=True, enabled=False, timeout=10, interval=900, max_onus=128,
+             legacy=True, enabled=False, timeout=10, interval=900, optical_interval=1800, max_onus=128,
              optical_class="Não confirmada", rx_limit=-27.0, delta_limit=3.0)
 IDENTITY = ("id", "host", "ssh_port", "username", "driver", "manufacturer", "model",
             "fingerprint", "legacy")
@@ -30,7 +30,7 @@ def validated_olt(data):
                          "optical_class": r"[\w +./\-]{1,40}"}.items():
         if not isinstance(data[key], str) or not re.fullmatch(pattern, data[key]) or not data[key].strip():
             raise ValueError(f"Campo inválido no cadastro da OLT ({key}).")
-    for key, (low, high) in {"ssh_port": (1, 65535), "timeout": (3, 60), "interval": (300, 86400),
+    for key, (low, high) in {"ssh_port": (1, 65535), "timeout": (3, 60), "interval": (300, 86400), "optical_interval": (600, 86400),
                              "max_onus": (1, 128), "rx_limit": (-45, 0), "delta_limit": (0.5, 30)}.items():
         value = data[key]
         types = (int, float) if key.endswith("_limit") else (int,)

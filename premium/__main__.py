@@ -36,7 +36,7 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog="python -m premium")
     sub = parser.add_subparsers(dest="action", required=True)
-    for action in ("init", "backup", "daily", "status", "compare"):
+    for action in ("init", "backup", "daily", "status", "compare", "validate"):
         sub.add_parser(action)
     sub.add_parser("admin").add_argument("username")
     sub.add_parser("verify").add_argument("folder", type=Path)
@@ -64,6 +64,10 @@ def main():
             print(json.dumps(report(svc), ensure_ascii=False, indent=2))
         except ValueError as exc:
             sys.exit(str(exc))
+    elif args.action == "validate":
+        from .validate import report
+        olt = svc.lookup("amaro")
+        print(json.dumps(report(svc.inventory.snapshot("amaro"), olt), ensure_ascii=False, indent=2))
     elif args.action == "status":
         for olt in svc.inventory.olts():
             snap = svc.inventory.snapshot(olt["id"])

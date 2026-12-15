@@ -20,3 +20,13 @@
 - enroll: mensagem de recusa mostra o tipo da exceção.
 
 - 15/12/2026: vínculo AMARO validado por metadados; MCP premium-olt-mcp registrado em .mcp.json com conta viewer; coleta real aguardando criação do admin.
+
+## 0.2.0 • 15/12/2026
+
+- Coleta da AMARO corrigida (KEX group14-sha256, parsers de TCONT e baseinfo, prompt após o paginador). 279 ONUs importadas.
+- Dois ciclos independentes: estado (`interval`, padrão 900 s) e óptico (`optical_interval`, padrão 1800 s, mínimo 600 s).
+- Rx de todas as ONUs com um comando por porta (`show pon power onu-rx`). Detalhes individuais em rodízio de 15 ONUs por ciclo óptico.
+- Medição de cada ciclo (tabela `runs`, migração 002): duração, comandos e ocupação da OLT nas últimas 24 h.
+- Progresso da importação dos detalhes e classificação do sinal (normal, crítico, não consultado, indisponível) no painel, na API e no MCP.
+- `python -m premium validate` confere nomes, seriais, modelos, VLANs, perfis e templates sem expor identidades.
+- tests/browser_real.cjs percorre as 18 telas com uma cópia local do inventário.

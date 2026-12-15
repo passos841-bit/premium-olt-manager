@@ -359,3 +359,13 @@ pre { margin:16px 0; background:var(--field); border:1px solid var(--line); bord
 @media (prefers-reduced-motion:reduce) {
   * { transition:none!important }
 }
+
+.collection { display:grid; gap:18px }
+.collect { display:grid; gap:10px; padding-bottom:14px; border-bottom:1px solid var(--rail) }
+.collect:last-child { border-bottom:0; padding-bottom:0 }
+.collect h3 { margin:0; font-size:14px }
+.collect small { color:var(--muted) }
+.meter { display:grid; grid-template-columns:1fr auto; gap:4px 12px; align-items:center }
+.meter progress { grid-column:1 / -1 }
+.meter small { grid-column:1 / -1 }
+.signals { display:flex; flex-wrap:wrap; gap:6px 18px }

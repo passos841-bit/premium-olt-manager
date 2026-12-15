@@ -15,7 +15,7 @@ LISTS = {
 DETAILS = {
     "get_onu_details": None,
     "get_onu_state": "admin state last_state omcc config updated_at",
-    "get_onu_optical_power": "olt_rx olt_tx onu_rx onu_tx up_loss down_loss optical_at optical_stale",
+    "get_onu_optical_power": "signal_class rx_dbm rx_at olt_rx olt_tx onu_rx onu_tx up_loss down_loss optical_at optical_stale",
     "get_onu_configuration": "model physical_model name description user_vlan vlan services upload download template config_at"
 }
 INTS = set("onu_id rack shelf slot vlan user_vlan".split())
@@ -61,8 +61,14 @@ class Server:
             return [public_olt(o) for o in inventory.olts()]
         oid = args["olt_id"]
         olt = public_olt(self.service.lookup(oid))
-        if name in ("get_olt_status", "get_sync_status"):
+        if name == "get_olt_status":
             return olt
+        if name == "get_sync_status":
+            full = next(o for o in inventory.olts() if o["id"] == oid)
+            return dict(olt, last_optical=full.get("last_optical"), interval=full["interval"],
+                        optical_interval=full["optical_interval"],
+                        progress=self.service.progress(full, inventory.snapshot(oid)["onus"]),
+                        impact=inventory.impact(oid))
         if name == "get_available_onu_ids":
             return {"ids": inventory.available(oid, args["pon"])}
         if name == "simulate_provisioning":

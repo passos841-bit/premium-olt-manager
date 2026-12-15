@@ -6,13 +6,22 @@ export type TemplateId = 'veip-v1' | 'flow-v1' | 'flow-1ge-v1'
 export type Device = {
   id:string; name:string; manufacturer:'ZTE'; model:'C300'; driver:'zte-c300'
   host:string; username:string; ssh_port:number; fingerprint:string; legacy:boolean
-  enabled:boolean; interval:number; timeout:number; max_onus:number
+  enabled:boolean; interval:number; optical_interval:number; timeout:number; max_onus:number
   optical_class:string; rx_limit:number; delta_limit:number
 }
 export type Olt = Device & {
   status:'online' | 'offline' | 'unknown'; last_sync:string | null
   syncing:boolean; last_attempt:string | null; error:string | null
+  optical_interval:number; last_optical:string | null
+  progress?:Progress; impact?:Impact
 }
+export type SignalClass = 'normal' | 'critical' | 'not_queried' | 'unavailable'
+export type Progress = {
+  total:number; detailed:number; remaining:number; batch:number; rx_read:number
+  signal:Record<SignalClass, number>; cycles_left:number; eta_seconds:number; lap_seconds:number
+}
+type CycleCost = {runs:number; failed:number; avg_seconds:number | null; max_seconds:number | null; avg_commands:number | null; last_at:string | null}
+export type Impact = {state:CycleCost; optical:CycleCost; busy_percent:number}
 export type Address = {olt_id:string; rack:number; pon:string; serial:string}
 export type Pending = Address & {stale:boolean}
 export type Plan = Address & {
@@ -30,6 +39,7 @@ export type Onu = Address & Optical & {
   upload?:string; download?:string; template?:TemplateId; admin?:string; omcc?:string; config?:string
   state:OnuState; last_state?:OnuState; stale:boolean; present?:boolean; updated_at:string
   optical_stale?:boolean; optical_at?:string; config_at?:string
+  rx_dbm?:number; rx_at?:string; signal_class?:SignalClass
 }
 export type EventSample = Optical & {
   kind:'optical' | 'availability' | 'state'; at:string; serial?:string; pon?:string

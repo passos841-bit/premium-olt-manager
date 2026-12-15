@@ -26,27 +26,27 @@ const labels = {
   template:'Template', state:'Estado GPON', omcc:'OMCC', config:'Configuração', last_state:'Último estado', stale:'Desatualizada', onu_id:'ONU ID',
   olt_rx:'OLT Rx (dBm)', onu_rx:'ONU Rx (dBm)', olt_tx:'OLT Tx (dBm)', onu_tx:'ONU Tx (dBm)', up_loss:'Atenuação ↑ (dB)', down_loss:'Atenuação ↓ (dB)',
   updated_at:'Atualização', optical_at:'Medição óptica', signal:'Sinal', at:'Data e hora', kind:'Evento', severity:'Gravidade', message:'Mensagem',
-  resolved_at:'Resolução', situation:'Situação', online:'Online', total:'Total', host:'Endereço', driver:'Driver', interval:'Intervalo (s)', enabled:'Coleta ativa',
+  resolved_at:'Resolução', situation:'Situação', online:'Online', total:'Total', host:'Endereço', driver:'Driver', interval:'Estado (s)', enabled:'Coleta ativa',
   last_sync:'Última sincronização', error:'Falha', id:'Identificador', size:'Bytes', verified:'Verificado', username:'Usuário', role:'Função', active:'Ativo',
   actor:'Responsável', action:'Ação', detail:'Detalhe', rx_limit:'Crítico (dBm)', delta_limit:'Degradação (dB)', optical_class:'Classe óptica', manufacturer:'Fabricante',
-  max_onus:'ONUs por porta', timeout:'Timeout (s)', ssh_port:'Porta SSH', syncing:'Sincronizando',
-  config_at:'Configuração lida em', optical_stale:'Medição desatualizada', mappings:'Serviços (user → rede)'
+  max_onus:'ONUs por porta', optical_interval:'Coleta óptica (s)', last_optical:'Última coleta óptica', timeout:'Timeout (s)', ssh_port:'Porta SSH', syncing:'Sincronizando',
+  rx:'ONU Rx (dBm)', rx_at:'Rx lido em', config_at:'Configuração lida em', optical_stale:'Medição desatualizada', mappings:'Serviços (user → rede)'
 }
 const columns = {
-  olts:'name manufacturer model host status enabled syncing last_sync error',
+  olts:'name manufacturer model host status enabled syncing last_sync last_optical error',
   cards:'olt rack shelf slot configured actual ports status',
   ports:'olt rack pon admin count capacity occupancy working los dying critical',
-  onus:'name serial model olt pon onu_id vlan state onu_rx signal updated_at',
+  onus:'name serial model olt pon onu_id vlan state rx signal rx_at updated_at',
   pending:'serial olt rack pon stale',
   models:'name olt count', profiles:'name olt direction type fbw abw mbw sir pir cbs pbs',
   vlans:'vlan olt configured used count', templates:'name id description',
-  monitor:'serial olt pon state signal onu_rx olt_rx onu_tx olt_tx up_loss down_loss optical_at',
+  monitor:'serial olt pon state signal rx rx_at olt_rx onu_tx olt_tx up_loss down_loss optical_at',
   alarms:'at severity situation kind olt pon serial message resolved_at',
   history:'at kind olt pon serial state onu_rx olt_rx online total',
   backups:'name at size verified', users:'username role active', audit:'at actor action detail',
-  settings:'name enabled interval timeout max_onus optical_class rx_limit delta_limit ssh_port driver',
+  settings:'name enabled interval optical_interval timeout max_onus optical_class rx_limit delta_limit ssh_port driver',
 }
-const onuFields = 'name serial model physical_model description olt rack shelf slot pon onu_id user_vlan vlan mappings upload download template admin state last_state omcc config config_at signal stale updated_at olt_rx olt_tx onu_rx onu_tx up_loss down_loss optical_at optical_stale'.split(' ')
+const onuFields = 'name serial model physical_model description olt rack shelf slot pon onu_id user_vlan vlan mappings upload download template admin state last_state omcc config config_at signal stale updated_at olt_rx olt_tx onu_rx onu_tx up_loss down_loss optical_at optical_stale rx rx_at'.split(' ')
 const filters = {
   cards:['status'], ports:['admin'], onus:['pon','model','vlan','state','signal'], monitor:['pon','state','signal'],
   pending:['pon'], profiles:['direction'], vlans:['used'], history:['kind','pon'], alarms:['situation','severity','kind'], audit:['actor','action']
@@ -73,16 +73,19 @@ const localized = new Set(['state','status','admin','direction','kind','severity
 const tone = value => {
   if (['working','online','INSERVICE','enabled','Resolvido',true].includes(value)) return 'green'
   if (['critical','Crítico','LOS','offline','NOPOWER'].includes(value)) return 'red'
-  if (['warning','DyingGasp','Desatualizado','Ativo'].includes(value)) return 'amber'
+  if (value==='Normal') return 'green'
+  if (value==='Não consultado') return 'violet'
+  if (['warning','DyingGasp','Desatualizado','Indisponível','Ativo'].includes(value)) return 'amber'
   return ''
 }
+const signalLabels = {normal:'Normal', critical:'Crítico', not_queried:'Não consultado', unavailable:'Indisponível'}
 const blank = x => x===null || x===undefined || x===''
 const isOnu = page => ['monitor','onus'].includes(page)
 const caption = (page,key) => isOnu(page) && key==='model' ? 'Tipo configurado' : labels[key]
 function display(key,v) {
   if (blank(v)) return '—'
   if (typeof v==='boolean') return v ? 'Sim' : 'Não'
-  if (['at','updated_at','optical_at','last_sync','resolved_at'].includes(key)) return date(v)
+  if (['at','updated_at','optical_at','rx_at','last_sync','last_optical','resolved_at'].includes(key)) return date(v)
   if (key==='role' && Object.hasOwn(roles,v)) return roles[v]
   if (localized.has(key) && Object.hasOwn(values,v)) return values[v]
   if (typeof v==='number') return ['vlan','user_vlan','ssh_port','onu_id'].includes(key) ? String(v) : number(v)
@@ -126,8 +129,9 @@ export function prepare(snapshot, selected='') {
       if (o.state && o.state!=='unknown') o.last_state = o.state
       o.state = 'unknown'
     }
-    o.signal = !Number.isFinite(o.onu_rx) || !Number.isFinite(olt.rx_limit) ? 'Sem medição' :
-      o.stale || o.optical_stale ? 'Desatualizado' : o.onu_rx<=olt.rx_limit ? 'Crítico' : 'Acima do limite'
+    // A classificação vem do servidor: normal, crítico, ainda não consultado ou indisponível.
+    o.rx = Number.isFinite(o.rx_dbm) ? o.rx_dbm : o.onu_rx
+    o.signal = o.stale ? 'Indisponível' : signalLabels[o.signal_class] ?? 'Não consultado'
   })
   data.monitor = data.onus
   data.ports.forEach(p => {

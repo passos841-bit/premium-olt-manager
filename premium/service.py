@@ -3,7 +3,7 @@ from . import settings, zte
 from .auth import Auth
 from .db import Conflict, Database
 from .inventory import Inventory
-from .sync import Scheduler
+from .sync import Scheduler, BATCH
 
 LISTS = ("cards", "ports", "models", "profiles", "vlans", "onus", "pending", "history", "alarms")
 PLAN_FIELDS = set("olt_id rack shelf slot pon onu_id serial model name description user_vlan vlan upload download template".split())
@@ -40,6 +40,22 @@ class Service:
                 return olt
         raise ValueError("OLT não cadastrada.")
 
+    @staticmethod
+    def progress(olt, onus):
+        """Andamento da importação dos detalhes individuais e da cobertura de potência."""
+        total = len(onus)
+        detailed = sum(1 for o in onus if o.get("config_at"))
+        remaining = total - detailed
+        counts = {k: 0 for k in ("normal", "critical", "not_queried", "unavailable")}
+        for o in onus:
+            counts[o["signal_class"]] += 1
+        interval = olt.get("optical_interval", 1800)
+        cycles = -(-remaining // BATCH)
+        return dict(total=total, detailed=detailed, remaining=remaining, batch=BATCH,
+                    rx_read=sum(1 for o in onus if o.get("rx_at") or o.get("optical_at")),
+                    signal=counts, cycles_left=cycles, eta_seconds=cycles * interval,
+                    lap_seconds=-(-total // BATCH) * interval if total else 0)
+
     def overview(self, user):
         require(user, "admin", "operator", "viewer")
         olts = self.inventory.olts()
@@ -48,6 +64,8 @@ class Service:
             with self.scheduler.guard:
                 olt["syncing"] = olt["id"] in self.scheduler.active
             snapshot = self.inventory.snapshot(olt["id"])
+            olt["progress"] = self.progress(olt, snapshot["onus"])
+            olt["impact"] = self.inventory.impact(olt["id"])
             for k in LISTS:
                 result[k].extend(dict(r, olt_id=olt["id"]) for r in snapshot[k])
         backups = []

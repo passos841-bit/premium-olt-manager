@@ -95,6 +95,32 @@ export function lineChart(history, optical=true) {
   </div>`
 }
 
+const span = s => !Number.isFinite(s) ? '—' : s >= 5400 ? number(Math.round(s/360)/10)+' h' : Math.max(1,Math.round(s/60))+' min'
+const meter = (label, done, total, note) => html`<div class="meter"><span>${label}</span><strong>${number(done)} / ${number(total)}</strong>
+  <progress value="${done}" max="${Math.max(total,1)}" aria-label="${label}"></progress><small>${note}</small></div>`
+
+/** Andamento da importação dos detalhes, cobertura de Rx e carga medida na OLT. */
+function collection(olts) {
+  const rows = olts.filter(o => o.progress)
+  if (!rows.length) return empty('Nenhuma OLT cadastrada.','olts')
+  return html`<div class="collection">${rows.map(o => {
+    const p = o.progress, i = o.impact || {state:{}, optical:{}}
+    const cost = k => i[k]?.runs ? `${i[k].runs}× · média ${number(i[k].avg_seconds)} s · ${number(i[k].avg_commands)} comandos` : 'sem ciclos nas últimas 24 h'
+    return html`<div class="collect">
+      <h3>${o.name}</h3>
+      ${meter('Detalhes individuais', p.detailed, p.total, p.remaining
+        ? `${number(p.remaining)} pendentes · cerca de ${span(p.eta_seconds)} (${p.batch} ONUs por ciclo óptico)`
+        : `Importação completa · nova volta em cerca de ${span(p.lap_seconds)}`)}
+      ${meter('Potência de recepção lida', p.rx_read, p.total, 'Uma consulta por porta GPON a cada ciclo óptico')}
+      <div class="signals">
+        <span class="dot green">${number(p.signal.normal)} normal</span><span class="dot red">${number(p.signal.critical)} crítico</span>
+        <span class="dot violet">${number(p.signal.not_queried)} não consultado</span><span class="dot">${number(p.signal.unavailable)} indisponível</span>
+      </div>
+      <small>Estado a cada ${span(o.interval)} · óptico a cada ${span(o.optical_interval)} · última leitura óptica ${date(o.last_optical)}</small>
+      <small>Últimas 24 h · estado: ${cost('state')} · óptico: ${cost('optical')} · sessão ocupa ${number(i.busy_percent)}% do tempo</small>
+    </div>`})}</div>`
+}
+
 export function dashboard(data, chosen) {
   const { olts, onus, ports, history, pending, alarms } = data
   const hasData = olts.some(o => o.last_sync)
@@ -119,8 +145,9 @@ export function dashboard(data, chosen) {
     ])}
     ${stat('onus','ONUs autorizadas',count(onus.length),'onus','green',[dot(online,'online','green'),dot(offline,'offline','red')])}
     ${stat('pending','Aguardando autorização',count(pending.length),'pending','amber',html`<span>ONUs pendentes ${icon('arrow',13)}</span>`)}
-    ${stat('onus','Sinal crítico',opticalOnus.some(o=>!o.stale && !o.optical_stale && Number.isFinite(o.onu_rx))
-      ? current(onus.filter(o=>o.signal==='Crítico').length) : null,'signal','red',html`<span>Potência de recepção ${icon('arrow',13)}</span>`,'Crítico')}
+    ${stat('onus','Sinal crítico',onus.some(o=>o.signal==='Normal' || o.signal==='Crítico')
+      ? current(onus.filter(o=>o.signal==='Crítico').length) : null,'signal','red',
+      html`<span>${number(onus.filter(o=>o.signal==='Não consultado').length)} ainda não consultadas ${icon('arrow',13)}</span>`,'Crítico')}
   </div>
   <div class="state-row">
     ${[['working','Operacionais',online,'green'],['LOS','LOS',stateCount('LOS'),'red'],['DyingGasp','DyingGasp',stateCount('DyingGasp'),'amber'],['offline','Offline sem causa',stateCount('offline'),'violet'],['unknown','Sem estado atual',unknown,'']].map(([state,label,n,color]) =>
@@ -128,6 +155,7 @@ export function dashboard(data, chosen) {
   </div>
   <div class="overview">
     ${card('Ocupação das portas GPON',link('ports','Ver portas'),portChart(ports),'full')}
+    ${card('Coleta e impacto na OLT',link('settings','Intervalos'),collection(olts),'full')}
     ${card('Disponibilidade GPON',olts.length ? html`<select id="availability-olt" aria-label="OLT de disponibilidade">${olts.map(o=>option(o.id,o.name,firstOlt?.id))}</select>` : null,
       lineChart(history.filter(p=>p.olt_id===firstOlt?.id),false))}
     ${card('Potência óptica',opticalOnus.length ? html`<select id="optical-onu" aria-label="ONU de potência">${opticalOnus.map(o=>option(o.key,`${o.serial} · ${o.olt}`,firstOnu?.key))}</select>` : null,

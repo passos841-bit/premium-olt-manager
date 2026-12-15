@@ -19,7 +19,7 @@ _ONU = _PORT.replace("olt", "onu") + r":[1-9][0-9]{0,2}"
 _READS = re.compile(
     rf"show (?:card|onu-type gpon|gpon profile (?:tcont|traffic)|gpon onu uncfg|ssh"
     rf"|gpon onu (?:baseinfo|state) {_PORT}|running-config(?: interface (?:{_PORT}|{_ONU}))?"
-    rf"|(?:onu running config|pon power attenuation) {_ONU})"
+    rf"|(?:onu running config|pon power attenuation) {_ONU}|pon power onu-rx {_PORT})"
 )
 _NO_PENDING = re.compile(r"%Code\s+62310-GPONSRV\s*:\s*No related information to show\.")
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -117,6 +117,7 @@ class _Session:
         self.olt, self._password, self._enable = olt, password, enable
         self._term = None
         self._next = 0.0
+        self.commands = 0  # comandos enviados nesta sessão, para medir o impacto
 
     def _check_transport(self, output):
         # LC_ALL=C no processo SSH. EOF isolado pode ser falha local, senha
@@ -228,6 +229,7 @@ class _Session:
             time.sleep(max(0, self._next - time.monotonic()))
             self._next = time.monotonic() + 0.5
             try:
+                self.commands += 1
                 self._term.sendline(command)
                 return self._receive(command)
             except (_RetryRead, TransportError, OSError, pexpect.EOF, pexpect.TIMEOUT) as error:

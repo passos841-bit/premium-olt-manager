@@ -99,10 +99,10 @@ def profiles(raw, direction):
     return result
 
 
-def _onu_rows(raw):
+def _onu_rows(raw, heading=r"Onu[- ]?Index\b"):
     total = None
     count = 0
-    for line in _rows(raw, r"Onu[- ]?Index\b"):
+    for line in _rows(raw, heading):
         summary = re.fullmatch(r"ONU\s+Number\s*:\s*(?:\d+/)?(\d+)", line, re.I)
         if summary:
             total = int(summary[1])
@@ -113,7 +113,7 @@ def _onu_rows(raw):
         count += 1
         yield pon, int(onu_id), fields.split()
     require((total is None or total == count) and (count or total == 0 or re.search(
-        r"(?im)^\s*Onu[- ]?Index\b", raw)))
+        r"(?im)^\s*" + heading, raw)))
 
 
 def pending(raw):
@@ -154,6 +154,20 @@ def baseinfo(raw, expected):
         require(fields[1].lower() == "sn" and re.fullmatch(SERIAL, serial))
         result[oid] = dict(pon=pon, onu_id=oid, model=fields[0], serial=serial,
                            config=fields[-1])
+    return result
+
+
+def rx_power(raw, expected):
+    """`show pon power onu-rx gpon-olt_X`: Rx de todas as ONUs da porta.
+    ONUs fora de operação aparecem como N/A e ficam sem valor (None)."""
+    result = {}
+    for pon, oid, fields in _onu_rows(raw, r"Onu\s+Rx\b"):
+        require(pon == expected and oid not in result and len(fields) == 1)
+        found = re.fullmatch(r"(-?\d{1,3}(?:\.\d{1,3})?)\(dbm\)", fields[0], re.I)
+        require(found or fields[0].upper() == "N/A")
+        value = float(found[1]) if found else None
+        # Valores fora da faixa física de um receptor GPON não são importados.
+        result[oid] = value if value is not None and -60 <= value <= 10 else None
     return result
 
 

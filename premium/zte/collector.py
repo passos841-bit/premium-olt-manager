@@ -1,4 +1,5 @@
 """Coleta integral do índice GPON com detalhe rotativo de ONUs."""
+import time
 from datetime import datetime, timezone
 
 from . import parsers
@@ -6,7 +7,7 @@ from .driver import session
 from .parsers import require
 
 
-def _read_inventory(reader, previous, cursor, batch):
+def _read_inventory(reader, previous, cursor, batch, rx=False):
     read = reader.read
     cards = parsers.cards(read("show card"))
     models = parsers.models(read("show onu-type gpon"))
@@ -32,9 +33,15 @@ def _read_inventory(reader, previous, cursor, batch):
             base = parsers.baseinfo(read(f"show gpon onu baseinfo gpon-olt_{pon}"), pon)
             states = parsers.states(read(f"show gpon onu state gpon-olt_{pon}"), pon)
             require(base.keys() == states.keys() == registered.keys())
+            # Um comando por porta traz o Rx de todas as ONUs (≈0,25 s por ONU,
+            # contra ≈1,5 s no comando individual).
+            power = parsers.rx_power(read(f"show pon power onu-rx gpon-olt_{pon}"), pon) if rx and base else {}
+            require(not power or power.keys() == base.keys())
             for oid, onu in sorted(base.items()):
                 require((onu["model"], onu["serial"]) == registered[oid])
                 onus.append(dict(rack=card["rack"], **onu, **states[oid]))
+                if power.get(oid) is not None:
+                    onus[-1]["rx_dbm"] = power[oid]
 
     require(ports and len({o["serial"] for o in onus}) == len(onus))
     require({p["pon"] for p in previous.get("ports", [])}.issubset(racks))
@@ -77,8 +84,14 @@ def _read_inventory(reader, previous, cursor, batch):
 
 
 def collect(olt: dict, password: str, enable: str, previous: dict,
-            cursor: int = 0, batch: int = 5) -> dict:
-    if not olt.get("enabled") or cursor < 0 or not 1 <= batch <= 32:
+            cursor: int = 0, batch: int = 5, rx: bool = False) -> dict:
+    """batch=0 e rx=False é o ciclo de estado, só a estrutura e os estados.
+    Com rx=True lê o Rx em lote e, com batch>0, o detalhe rotativo."""
+    if not olt.get("enabled") or cursor < 0 or not 0 <= batch <= 32:
         raise ValueError("OLT desabilitada ou parâmetros de coleta inválidos.")
+    started = time.monotonic()
     with session(olt, password, enable) as reader:
-        return _read_inventory(reader, previous, cursor, batch)
+        result = _read_inventory(reader, previous, cursor, batch, rx)
+        result["metrics"] = dict(seconds=round(time.monotonic() - started, 2),
+                                 commands=reader.commands)
+        return result
