@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p .agents/skills
+for folder in skills-local/*; do
+    name=$(basename "$folder")
+    if [ -e ".agents/skills/$name" ]; then
+        diff -qr "$folder" ".agents/skills/$name" || { echo "Revisar skill existente $name" >&2; exit 1; }
+    else
+        cp -R "$folder" .agents/skills/
+    fi
+done

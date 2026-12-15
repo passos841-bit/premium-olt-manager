@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+if test -d .git/objects; then exec git "$@"; fi
+exec git --git-dir=.local-history --work-tree=. "$@"

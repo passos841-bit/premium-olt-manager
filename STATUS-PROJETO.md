@@ -1,0 +1,11 @@
+# Estado do PREMIUM OLT MANAGER
+
+## Fase 1 • 15/12/2026 UTC
+
+Diagnóstico no host 011, Ubuntu 22.04.5, kernel 5.15.0-198-generic, 4 vCPU, RAM 9,7 GiB, swap 4 GiB, 21 GiB livres em 34 GiB. Python 3.10.12 e Node 22.23.4 disponíveis. Ausentes Docker, psql, pg_dump, React, FastAPI e Chrome. Nenhum serviço instalado ou interrompido.
+
+Em /run/systemd/units constam invocações de ssh, pm2-root, cron, rsyslog, systemd-networkd, resolved, wg-quick@wg-amaro, ufw, snapd, multipathd, ModemManager, irqbalance e unattended-upgrades, entre outras. Isso não atesta o estado ou as portas atuais. O link de inicialização de wg-amaro existe. O namespace mostra apenas lo, PID 1 codex. systemctl, ss, ip, ping, SSH em BatchMode e criação de socket TCP local foram bloqueados. A resolução de pypi.org também falhou. ssh -G olt-amaro e o fingerprint de known_hosts conferem com o cadastro. Handshake, latência e acesso SSH atuais não foram confirmados.
+
+Context7 consultado, OpenAI Developer Docs, codex_tui e codex_apps responderam. Playwright MCP respondeu com erro por Chrome ausente em /opt/google/chrome/chrome. Sem ferramenta de instalação de navegador no MCP. Perfil de execução protege .git e .agents contra escrita. Checkpoints em .local-history via scripts/git-local. As skills ficam em skills-local com instalador explícito em scripts/install-skills. Pendentes revalidar serviços, rede, permissões e dependências no host antes da implantação.
+
+Documentação de referência extraída da especificação local, PERFIS-GPON.json com sete perfis em cada sentido, contrato de integração em docs/contract.md. As 14 skills com referências próprias passaram no quick_validate.py da skill-creator. Próxima etapa implementa o serviço, controles e fixtures sem depender da rede.

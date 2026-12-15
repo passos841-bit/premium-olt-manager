@@ -1,0 +1,106 @@
+{
+  "source": "historical",
+  "rate_unit": "kbps",
+  "up": [
+    {
+      "name": "default",
+      "type": 1,
+      "fbw": 10000,
+      "abw": 0,
+      "mbw": 0
+    },
+    {
+      "name": "SMARTOLT-VOIPMNG-10M",
+      "type": 5,
+      "fbw": 128,
+      "abw": 1024,
+      "mbw": 11264
+    },
+    {
+      "name": "SMARTOLT-IPTV-10M-UP",
+      "type": 5,
+      "fbw": 512,
+      "abw": 1024,
+      "mbw": 11264
+    },
+    {
+      "name": "SMARTOLT-1G-UP",
+      "type": 5,
+      "fbw": 64,
+      "abw": 64,
+      "mbw": 1048064
+    },
+    {
+      "name": "SMARTOLT-300M-UP",
+      "type": 5,
+      "fbw": 64,
+      "abw": 64,
+      "mbw": 314624
+    },
+    {
+      "name": "SMARTOLT-200M-UP",
+      "type": 5,
+      "fbw": 64,
+      "abw": 64,
+      "mbw": 209664
+    },
+    {
+      "name": "SMARTOLT-400M-UP",
+      "type": 5,
+      "fbw": 64,
+      "abw": 64,
+      "mbw": 419328
+    }
+  ],
+  "down": [
+    {
+      "name": "default",
+      "sir": 9953280,
+      "pir": 9953280,
+      "cbs": "default",
+      "pbs": "default"
+    },
+    {
+      "name": "SMARTOLT-VOIPMNG-10M",
+      "sir": 10480,
+      "pir": 11264,
+      "cbs": "default",
+      "pbs": "default"
+    },
+    {
+      "name": "SMARTOLT-IPTV-50M-DOWN",
+      "sir": 56320,
+      "pir": 56320,
+      "cbs": "default",
+      "pbs": "default"
+    },
+    {
+      "name": "SMARTOLT-1G-DOWN",
+      "sir": 1048064,
+      "pir": 1048064,
+      "cbs": 1023,
+      "pbs": 1023
+    },
+    {
+      "name": "SMARTOLT-300M-DOWN",
+      "sir": 314624,
+      "pir": 314624,
+      "cbs": 1023,
+      "pbs": 1023
+    },
+    {
+      "name": "SMARTOLT-200M-DOWN",
+      "sir": 209664,
+      "pir": 209664,
+      "cbs": 1023,
+      "pbs": 1023
+    },
+    {
+      "name": "SMARTOLT-400M-DOWN",
+      "sir": 419328,
+      "pir": 419328,
+      "cbs": 1023,
+      "pbs": 1023
+    }
+  ]
+}
