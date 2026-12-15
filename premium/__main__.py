@@ -1,0 +1,74 @@
+"""Administrative tasks require local access. No secret in a command argument."""
+import argparse
+import getpass
+import json
+import os
+import sys
+from pathlib import Path
+
+from . import backup, settings
+from .db import Database, DatabaseError
+from .service import Service
+
+
+def prompt(label):
+    if not sys.stdin.isatty():
+        raise PermissionError("Use um terminal privado.")
+    value = getpass.getpass(label)
+    if not value or not value.isprintable() or len(value) > 256:
+        raise ValueError("Valor inválido.")
+    return value
+
+
+def write_private(path, value):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as file:
+        file.write(value + "\n")
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(prog="python -m premium")
+    sub = parser.add_subparsers(dest="action", required=True)
+    for action in ("init", "backup", "daily", "status"):
+        sub.add_parser(action)
+    sub.add_parser("admin").add_argument("username")
+    sub.add_parser("verify").add_argument("folder", type=Path)
+    restore = sub.add_parser("restore-local")
+    restore.add_argument("folder", type=Path)
+    restore.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    if args.action == "verify":
+        backup.verify(args.folder)
+        print("Verificação concluída.")
+        return
+    if args.action == "restore-local":
+        backup.restore_sqlite(args.folder, args.destination)
+        print("Cópia restaurada com coleta desabilitada.")
+        return
+    if args.action == "daily":
+        return backup.daily()
+    svc = Service(Database(settings.database_url()))
+    if args.action == "init":
+        svc.initialize()
+        print("Estrutura inicializada. Somente leitura.")
+    elif args.action == "status":
+        for olt in svc.inventory.olts():
+            snap = svc.inventory.snapshot(olt["id"])
+            print(json.dumps(dict(id=olt["id"], enabled=olt["enabled"], status=olt["status"],
+                                  last_sync=olt["last_sync"], last_known=len(snap["onus"]))))
+    elif args.action == "admin":
+        value = prompt("Senha local (14 a 128 caracteres): ")
+        if value != prompt("Confirme a senha: "):
+            raise ValueError("Senhas divergentes.")
+        svc.auth.create(args.username, value, "admin", actor="cli")
+        print("Conta administrativa criada.")
+    elif args.action == "backup":
+        print(backup.create(svc.db))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, DatabaseError):
+        sys.exit("Operação não concluída. Confira parâmetros, banco, destino e permissões.")

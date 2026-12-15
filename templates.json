@@ -1,0 +1,5 @@
+[
+  {"id":"veip-v1","name":"VEIP simples · v1","description":"Serviço internet e vínculo VEIP na interface virtual."},
+  {"id":"flow-v1","name":"FLOW / IPHOST · v1","description":"Filtros de VLAN, IPHOST e VEIP com quatro portas Ethernet."},
+  {"id":"flow-1ge-v1","name":"FLOW / IPHOST 1GE · v1","description":"Variação com uma porta Ethernet, eth_0/1."}
+]

@@ -1,0 +1,148 @@
+"""Pure JSON request handler, also exercised without opening network sockets."""
+import hashlib
+import hmac
+import json
+from dataclasses import dataclass
+from http.cookies import SimpleCookie, CookieError
+from .auth import RateLimited
+from .db import Conflict, DatabaseError
+from .service import fields, require
+
+ROUTES = {
+    ("GET", "me"): "Sessão e token de proteção contra CSRF",
+    ("GET", "overview"): "Inventário, telemetria e catálogos",
+    ("GET", "available"): "Identificadores livres na porta",
+    ("GET", "history"): "Últimos eventos da ONU",
+    ("GET", "audit"): "Auditoria de operações",
+    ("GET", "users"): "Contas locais",
+    ("POST", "login"): "Autenticar",
+    ("POST", "logout"): "Revogar sessão",
+    ("POST", "users"): "Cadastrar conta local",
+    ("POST", "disable"): "Desativar conta local",
+    ("POST", "olts"): "Cadastrar ou atualizar OLT",
+    ("POST", "sync"): "Enfileirar sincronização de leitura",
+    ("POST", "simulate"): "Simular e reservar ID local"
+}
+COOKIE = "__Host-premium"
+MAX_BODY = 16384
+
+
+@dataclass
+class Reply:
+    status: int
+    data: object
+    cookie: str | None = None
+
+
+def csrf(token):
+    return hmac.new(token.encode(), b"premium-olt-manager/csrf/v1", hashlib.sha256).hexdigest()
+
+
+def bad(code, msg):
+    return Reply(code, {"detail": msg})
+
+
+def _invalid_number(value):
+    raise ValueError
+
+
+class Api:
+    def __init__(self, service):
+        self.service = service
+
+    def handle(self, method, route, headers, ip, query=None, body=b""):
+        if (method, route) not in ROUTES:
+            return bad(404, "Rota indisponível.")
+        if len(body) > MAX_BODY:
+            return bad(413, "Corpo da requisição muito grande.")
+        data = query or {}
+        try:
+            if method == "POST":
+                if headers.get("content-type", "").split(";")[0].strip() != "application/json":
+                    return bad(415, "Envie JSON.")
+                if headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+                    return bad(403, "Origem recusada.")
+                origin = headers.get("origin")
+                if origin and origin != "https://" + headers.get("host", ""):
+                    return bad(403, "Origem recusada.")
+                try:
+                    data = json.loads(body.decode(), parse_constant=_invalid_number)
+                    json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+                    if not isinstance(data, dict):
+                        raise ValueError
+                except (ValueError, RecursionError):
+                    return bad(400, "JSON inválido.")
+            auth = self.service.auth
+            if route == "login":
+                fields(data, ["username", "password"])
+                token = auth.login(data["username"], data["password"], ip)
+                return Reply(200, dict(auth.user(token), csrf=csrf(token), read_only=True), token)
+            cookies = SimpleCookie()
+            cookies.load(headers.get("cookie", ""))
+            token = cookies[COOKIE].value if COOKIE in cookies else ""
+            user = auth.user(token)
+            if not user:
+                return bad(401, "Autenticação necessária.")
+            if method == "POST" and not hmac.compare_digest(
+                    headers.get("x-csrf-token", "").encode(), csrf(token).encode()):
+                return bad(403, "Proteção de sessão inválida.")
+            if route == "me":
+                return Reply(200, dict(user, csrf=csrf(token), read_only=True))
+            if route == "logout":
+                auth.logout(token)
+                return Reply(200, {"message": "Sessão encerrada."}, "")
+            return Reply(200, self._process(user, method, route, data))
+        except RateLimited as exc:
+            return bad(429, str(exc))
+        except PermissionError:
+            return bad(401, "Usuário ou senha inválidos.") if route == "login" else bad(403, "Acesso recusado.")
+        except Conflict as exc:
+            return bad(409, str(exc))
+        except DatabaseError:
+            return bad(503, "Banco temporariamente indisponível.")
+        except (TypeError, CookieError, OverflowError, UnicodeError):
+            return bad(422, "Entrada inválida.")
+        except ValueError as exc:
+            # Only publish validated, static messages. Built-in address parsing
+            # and conversion exceptions may include submitted strings.
+            return bad(422, str(exc) if type(exc) is ValueError else "Entrada inválida.")
+        except Exception:
+            return bad(500, "Operação não concluída.")
+
+    def _process(self, user, method, route, data):
+        svc = self.service
+        actor = user["username"]
+        if route == "overview":
+            return svc.overview(user)
+        if route in ("history", "available"):
+            key = "serial" if route == "history" else "pon"
+            fields(data, ("olt_id", key))
+            oid = svc.lookup(data["olt_id"])["id"]
+            if route == "history":
+                return svc.inventory.history(oid, data[key])
+            return {"ids": svc.inventory.available(oid, data[key])}
+        if route == "simulate":
+            return svc.simulate(user, data, reserve=True)
+        if route == "sync":
+            require(user, "operator", "admin")
+            fields(data, ["olt_id"])
+            if svc.simulated:
+                raise PermissionError
+            svc.scheduler.request(svc.lookup(data["olt_id"])["id"], actor)
+            return {"message": "Sincronização iniciada."}
+        require(user, "admin")
+        if route == "olts":
+            return svc.save(user, data)
+        if route == "audit":
+            return svc.db.audits()
+        if route == "users":
+            if method == "GET":
+                return svc.auth.users()
+            fields(data, ["username", "password", "role"])
+            svc.auth.create(data["username"], data["password"], data["role"], actor=actor)
+            return {"message": "Usuário criado."}
+        if route == "disable":
+            fields(data, ["username"])
+            svc.auth.disable(data["username"], actor=actor)
+            return {"message": "Conta desativada."}
+        raise PermissionError

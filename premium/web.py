@@ -1,0 +1,74 @@
+"""Production FastAPI transport. Run a single worker on the private listener."""
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from . import settings
+from .api import Api, COOKIE, MAX_BODY, ROUTES
+from .db import Database, DatabaseError
+from .service import Service
+
+
+def application(service):
+    @asynccontextmanager
+    async def lifespan(app):
+        service.initialize()
+        if not service.simulated:
+            service.scheduler.start()
+        yield
+        service.scheduler.stop.set()
+
+    app = FastAPI(title="PREMIUM OLT MANAGER", version="0.1.0", lifespan=lifespan,
+                  docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    api = Api(service)
+
+    @app.middleware("http")
+    async def protection(request, call_next):
+        response = await call_next(request)
+        response.headers.update({
+            "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                       "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "Cache-Control": "no-store",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=()"
+        })
+        return response
+
+    @app.get("/health")
+    def health():
+        try:
+            with service.db.transaction() as tx:
+                tx.one("SELECT COUNT(*) FROM schema_changes")
+            return {"ready": True, "read_only": True}
+        except DatabaseError:
+            return JSONResponse({"ready": False}, status_code=503)
+
+    async def endpoint(request: Request):
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > MAX_BODY:
+                return JSONResponse({"detail": "Corpo muito grande."}, status_code=413)
+            body.extend(chunk)
+        result = await run_in_threadpool(api.handle, request.method, request.url.path.removeprefix("/api/"),
+                                         request.headers, request.client.host if request.client else "local",
+                                         dict(request.query_params), body)
+        response = JSONResponse(result.data, status_code=result.status)
+        if result.cookie is not None:
+            response.set_cookie(COOKIE, result.cookie, secure=True, httponly=True, samesite="strict",
+                                max_age=28800 if result.cookie else 0, path="/")
+        return response
+
+    for (method, route), title in ROUTES.items():
+        app.add_api_route("/api/" + route, endpoint, methods=[method], summary=title,
+                          operation_id=method.lower() + "_" + route)
+    app.mount("/", StaticFiles(directory=settings.ROOT / "frontend", html=True))
+    return app
+
+
+def create_app():
+    return application(Service(Database(settings.database_url())))

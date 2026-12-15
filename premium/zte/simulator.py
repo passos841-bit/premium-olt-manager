@@ -1,0 +1,76 @@
+"""Respostas sintéticas para testes, com duas medições históricas fornecidas.
+
+Nunca usar este módulo como fonte de sincronização de uma OLT cadastrada.
+"""
+from .collector import _read_inventory
+from .driver import allow
+
+
+class SimulatedOLT:
+    def __init__(self):
+        self.commands = []
+        self.responses = {
+            "show card": """Rack Shelf Slot CfgType RealType Port HardVer SoftVer Status
+1 1 0 PRWG PRWG 0 V1.0.0 INSERVICE
+1 1 1 PRWG PRWG 0 V1.0.0 NOPOWER
+1 1 8 GTGH GTGHG 16 V1.0.0 V2.1.0 INSERVICE
+1 1 10 SCXN SCXN 4 V1.0.0 V2.1.0 STANDBY
+1 1 11 SCXN SCXN 4 V1.0.0 V2.1.0 INSERVICE
+1 1 19 HUVQ HUVQ 4 V1.0.0 V2.1.0 INSERVICE
+1 1 20 HUVQ HUVQ 4 V1.0.0 V2.1.0 INSERVICE""",
+            "show onu-type gpon": """ONU type name: HGU-MITRA/ASKY
+PON type: gpon
+ONU type name: ONT-1GE
+PON type: gpon""",
+            "show gpon profile tcont": """Profile name :SMARTOLT-1G-UP
+Type FBW(kbps) ABW(kbps) MBW(kbps)
+5 64 64 1048064""",
+            "show gpon profile traffic": """Profile name : SMARTOLT-1G-DOWN
+SIR(kbps) PIR(kbps) CBS(bytes) PBS(bytes)
+1048064 1048064 1023 1023""",
+            "show gpon onu uncfg": """OnuIndex Sn State
+gpon-onu_1/8/1:1 TEST00000001 unknown""",
+            "show running-config": "vlan database\n vlan 10,908,1107-1112\n!\nend",
+        }
+        for port in range(1, 17):
+            suffix = f"gpon-olt_1/8/{port}"
+            admin = "shutdown\n" if port in range(11, 16) else ""
+            self.responses[f"show running-config interface {suffix}"] = f"interface {suffix}\n{admin}!\n"
+            self.responses[f"show gpon onu baseinfo {suffix}"] = "OnuIndex Type Mode AuthInfo State\n"
+            self.responses[f"show gpon onu state {suffix}"] = "OnuIndex Admin State OMCC State O7 State Phase State\n"
+        for oid, sn, rx, tx, up, send, recv, down in [
+            (48, "INVP0000A002", -20.557, 2.609, 23.166, 6.664, -17.774, 24.438),
+            (52, "MSTC0000A003", -24.430, 1.917, 26.347, 6.660, -18.478, 25.138),
+        ]:
+            index = f"gpon-onu_1/8/1:{oid}"
+            self.responses["show running-config interface gpon-olt_1/8/1"] += (
+                f" onu {oid} type HGU-MITRA/ASKY sn {sn}\n")
+            self.responses["show gpon onu baseinfo gpon-olt_1/8/1"] += (
+                f"{index} HGU-MITRA/ASKY sn SN:{sn} ready\n")
+            self.responses["show gpon onu state gpon-olt_1/8/1"] += (
+                f"{index} enable enable operation working\n")
+            self.responses[f"show running-config interface {index}"] = f"""interface {index}
+ name LAB-{oid}
+ description none
+ tcont 1 profile SMARTOLT-1G-UP
+ gemport 1 tcont 1
+ gemport 1 traffic-limit downstream SMARTOLT-1G-DOWN
+ service-port 1 vport 1 user-vlan 10 vlan 10
+!"""
+            self.responses[f"show onu running config {index}"] = f"""pon-onu-mng {index}
+ service internet gemport 1 vlan 10
+ switchport-bind switch_0/1 veip 1
+!"""
+            self.responses[f"show pon power attenuation {index}"] = f"""OLT ONU Attenuation
+ up Rx :{rx}(dbm) Tx:{tx}(dbm) {up}(dB)
+ down Tx :{send}(dbm) Rx:{recv}(dbm) {down}(dB)"""
+        self.responses["show gpon onu state gpon-olt_1/8/1"] += "ONU Number: 2/2"
+
+    def read(self, command):
+        allow(command)
+        self.commands.append(command)
+        return self.responses[command]
+
+
+def fixture() -> dict:
+    return _read_inventory(SimulatedOLT(), {}, 0, 5)

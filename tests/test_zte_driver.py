@@ -1,0 +1,194 @@
+"""O transporte roda contra PTY local ou doubles. Nenhum soquete SSH é aberto."""
+import base64
+import hashlib
+from pathlib import Path
+import secrets
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock, patch
+
+import pexpect
+
+from premium.zte import driver, DeviceError, collect
+from premium.zte.simulator import SimulatedOLT
+
+
+def _fake_keys(path):
+    public_blob = secrets.token_bytes(64)
+    path.write_text("192.0.2.1 ssh-rsa " + base64.b64encode(public_blob).decode() + "\n")
+    return "SHA256:" + base64.b64encode(hashlib.sha256(public_blob).digest()).decode().rstrip("=")
+
+
+def _pty(script):
+    spawn = pexpect.spawn
+
+    def fake(command, args, **options):
+        if command != "/usr/bin/ssh":
+            raise AssertionError("Executável inesperado")
+        return spawn(sys.executable, ["-u", "-c", script], **options)
+    return fake
+
+
+class Terminal(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        file = Path(directory.name) / "known_hosts"
+        self.olt = dict(host="192.0.2.1", username="test", timeout=2, driver="zte-c300",
+                        ssh_port=22, legacy=True, enabled=True, known_hosts=file,
+                        fingerprint=_fake_keys(file))
+        self.login, self.enable = secrets.token_hex(), secrets.token_hex()
+
+    def test_whitelist_rejects_mutations_before_connect(self):
+        for command in SimulatedOLT().responses:
+            driver.allow(command)
+        with patch("premium.zte.driver.pexpect.spawn") as ssh:
+            with driver.session(self.olt, self.login, self.enable) as terminal:
+                for command in [
+                    "configure terminal", "write", "enable", "exit", "show version",
+                    "show card;write", "show card\n", "show gpon onu baseinfo gpon-olt_1/8/-1",
+                    "show running-config interface gpon-olt_1/8/1:1",
+                    "show pon power attenuation gpon-onu_1/8/1:1\rwrite", "show card | foo",
+                    "show ssh\x00", "", None,
+                ]:
+                    with self.subTest(command=command), self.assertRaises(PermissionError):
+                        terminal.read(command)
+            ssh.assert_not_called()
+            with self.assertRaises(ValueError):
+                collect(dict(self.olt, enabled=False), self.login, self.enable, {})
+            ssh.assert_not_called()
+
+    def test_strict_pin_and_compatibility_scoped_to_one_olt(self):
+        args = driver._options(self.olt, "/tmp/keys")
+        self.assertIn("-oStrictHostKeyChecking=yes", args)
+        self.assertIn("-oUpdateHostKeys=no", args)
+        self.assertIn("-oUserKnownHostsFile=/tmp/keys", args)
+        self.assertIn("-oHostKeyAlgorithms=+ssh-rsa", args)
+        self.assertIn("-oCiphers=+aes128-cbc", args)
+        args = driver._options(dict(self.olt, legacy=False), "/tmp/keys")
+        self.assertNotIn("-oHostKeyAlgorithms=+ssh-rsa", args)
+        self.assertNotIn("-oCiphers=+aes128-cbc", args)
+        self.assertNotIn(self.login, args)
+        self.assertNotIn(self.enable, args)
+        with patch("premium.zte.driver.pexpect.spawn") as ssh:
+            for olt in [dict(self.olt, fingerprint="mismatch"), dict(self.olt, host="test -O"),
+                        dict(self.olt, username="-oSomething"), dict(self.olt, ssh_port="22")]:
+                with driver.session(olt, self.login, self.enable) as terminal:
+                    with self.assertRaises(DeviceError):
+                        terminal.read("show card")
+            file = self.olt["known_hosts"]
+            file.write_text(file.read_text() * 2)
+            with driver.session(self.olt, self.login, self.enable) as terminal:
+                with self.assertRaises(DeviceError):
+                    terminal.read("show card")
+            ssh.assert_not_called()
+
+    def test_local_interactive_pty_enable_and_pagination(self):
+        fake = _pty("""
+import sys, tty, time
+input("test@192.0.2.1's password: ")
+assert input("\\nZXAN>") == "enable"
+input("\\nPassword: ")
+assert input("\\nZXAN#") == "show card"
+tty.setraw(0)
+print("\\r\\nshow card\\r\\n1 1 8 GTGH GTGHG 16 INSERVICE\\r\\n--More--", end="")
+assert sys.stdin.read(1) == " "
+print("\\r\\n1 1 10 SCXN SCXN 4 STANDBY\\r\\nZXAN#", end="")
+time.sleep(1)
+""")
+        with patch("premium.zte.driver.pexpect.spawn", side_effect=fake) as ssh:
+            with driver.session(self.olt, self.login, self.enable) as terminal:
+                result = terminal.read("show card")
+            self.assertEqual(ssh.call_count, 1)
+        self.assertIn("INSERVICE", result)
+        self.assertIn("STANDBY", result)
+        self.assertNotIn("More", result)
+        self.assertNotIn("show card", result)
+        self.assertNotIn(self.login, result)
+
+    def test_bad_login_no_replay_or_buffer_exposure(self):
+        fake = _pty("""
+value = input("Password: ")
+print(value)
+print("Permission denied")
+""")
+        with patch("premium.zte.driver.pexpect.spawn", side_effect=fake) as ssh:
+            with driver.session(self.olt, self.login, self.enable) as terminal:
+                with self.assertRaises(DeviceError) as failure:
+                    terminal.read("show card")
+            self.assertNotIn(self.login, str(failure.exception))
+            self.assertEqual(ssh.call_count, 1)
+
+    def test_fragmented_prompt_and_paging(self):
+        with driver.session(self.olt, self.login, self.enable) as terminal:
+            terminal._term = Mock()
+            terminal._term.read_nonblocking.side_effect = [
+                "show card\r\n1 1 8 GTGH GTGHG 16 INSER", "VICE\r\n--Mo", "re--",
+                "\x08\x08\r\n1 1 10 SCXN SCXN 4 STANDBY\r\n", *list("ZXAN#")]
+            result = terminal.read("show card")
+            terminal._term.send.assert_called_once_with(" ")
+            self.assertEqual(result.split(), "1 1 8 GTGH GTGHG 16 INSERVICE 1 1 10 SCXN SCXN 4 STANDBY".split())
+
+    def test_wrong_mode_or_error_never_treated_as_success(self):
+        for response in ("ZXAN(config)#", "ZXAN>", "ZXAN#", "%Code 123-X: invalid\r\nZXAN#",
+                         "%Code 62310-GPONSRV : No related information to show.\r\nZXAN#"):
+            with self.subTest(response=response), driver.session(self.olt, self.login, self.enable) as terminal:
+                terminal._term = Mock()
+                terminal._term.read_nonblocking.return_value = response
+                with self.assertRaises(DeviceError):
+                    terminal.read("show card")
+                terminal._term.sendline.assert_called_once_with("show card")
+        with driver.session(self.olt, self.login, self.enable) as terminal:
+            terminal._term = Mock()
+            terminal._term.read_nonblocking.return_value = (
+                "%Code 62310-GPONSRV : No related information to show.\r\nZXAN#")
+            self.assertIn("62310", terminal.read("show gpon onu uncfg"))
+
+    def test_one_read_retry_after_timeout_or_disconnect(self):
+        for error in (pexpect.TIMEOUT, pexpect.EOF):
+            for recover in (True, False):
+                with self.subTest(error=error, recover=recover), driver.session(
+                    self.olt, self.login, self.enable
+                ) as terminal, patch("premium.zte.driver.time.sleep"):
+                    first, second = Mock(), Mock()
+                    first.read_nonblocking.side_effect = ["incomplete\r\n", error(self.login)]
+                    terminal._term = first
+                    if recover:
+                        second.read_nonblocking.return_value = "complete\r\nZXAN#"
+                    else:
+                        second.read_nonblocking.side_effect = error(self.login)
+                    with patch.object(terminal, "_connect", side_effect=lambda: setattr(terminal, "_term", second)) as reconnect:
+                        if recover:
+                            self.assertEqual(terminal.read("show card"), "complete")
+                        else:
+                            with self.assertRaises(DeviceError) as exc:
+                                terminal.read("show card")
+                            self.assertNotIn(self.login, str(exc.exception))
+                        self.assertEqual(reconnect.call_count, 1)
+                    first.sendline.assert_called_once_with("show card")
+                    second.sendline.assert_called_once_with("show card")
+                    first.close.assert_called_once()
+
+    def test_same_device_queue_and_global_bound(self):
+        order = []
+        entered = threading.Event()
+
+        def worker(device):
+            with driver._turn(device):
+                order.append(device)
+                entered.set()
+
+        with driver._turn("one"):
+            first = threading.Thread(target=worker, args=("one",))
+            first.start()
+            self.assertFalse(entered.wait(0.02))
+            with driver._turn("two"):
+                second = threading.Thread(target=worker, args=("three",))
+                second.start()
+                self.assertFalse(entered.wait(0.02))
+            self.assertTrue(entered.wait(1))
+        first.join(1)
+        second.join(1)
+        self.assertEqual(order, ["three", "one"])

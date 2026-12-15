@@ -1,0 +1,214 @@
+"""Terminal de leitura. O único consumidor dos dados brutos é o coletor."""
+import base64
+import hashlib
+import ipaddress
+import re
+import threading
+import time
+from collections import deque
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import pexpect
+
+# Não reutilizar em outros equipamentos sem validar a CLI de cada modelo.
+_HOST = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}")
+_PORT = r"gpon-olt_[1-9][0-9]{0,2}/[1-9][0-9]{0,2}/[1-9][0-9]{0,2}"
+_ONU = _PORT.replace("olt", "onu") + r":[1-9][0-9]{0,2}"
+_READS = re.compile(
+    rf"show (?:card|onu-type gpon|gpon profile (?:tcont|traffic)|gpon onu uncfg|ssh"
+    rf"|gpon onu (?:baseinfo|state) {_PORT}|running-config(?: interface (?:{_PORT}|{_ONU}))?"
+    rf"|(?:onu running config|pon power attenuation) {_ONU})"
+)
+_NO_PENDING = re.compile(r"%Code\s+62310-GPONSRV\s*:\s*No related information to show\.")
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_MORE = re.compile(r"(?i)-+\s*more\s*-+(?:\s*\([^\n]*?\))?[ \t\x08]*\Z")
+_USER = re.compile(r"(?m)^ZXAN>[ \t]*\Z")
+_PRIV = re.compile(r"(?m)^ZXAN#[ \t]*\Z")
+_CONFIG = re.compile(r"(?m)^ZXAN\(config[^)]*\)#[ \t]*\Z")
+_PASSWORD = re.compile(r"(?i)(?:^|\n|[^\s]+@[^\s]+'s )[ \t]*password\s*:[ \t]*\Z")
+_QUEUE = threading.Condition()
+_TICKETS: dict[tuple, deque] = {}
+_LIMIT = threading.BoundedSemaphore(2)
+
+
+class DeviceError(RuntimeError):
+    """Somente mensagens estáticas. Nunca propagar o buffer de pexpect."""
+
+
+class _Disconnected(DeviceError):
+    pass
+
+
+@contextmanager
+def _turn(device):
+    ticket = object()
+    with _QUEUE:
+        queue = _TICKETS.setdefault(device, deque())
+        queue.append(ticket)
+        _QUEUE.wait_for(lambda: queue[0] is ticket)
+    try:
+        with _LIMIT:
+            yield
+    finally:
+        with _QUEUE:
+            queue.popleft()
+            if not queue:
+                del _TICKETS[device]
+            _QUEUE.notify_all()
+
+
+def allow(command):
+    if type(command) is not str or not _READS.fullmatch(command):
+        raise PermissionError("Comando não permitido pelo executor somente leitura.")
+
+
+def _pinned_key(olt):
+    try:
+        content = Path(olt["known_hosts"]).read_bytes()
+        host, kind, key, *_ = content.strip().split()
+        hashed = hashlib.sha256(base64.b64decode(key, validate=True)).digest()
+        pin = "SHA256:" + base64.b64encode(hashed).decode().rstrip("=")
+        if (pin == olt["fingerprint"] and len(content.splitlines()) == 1
+                and kind in (b"ssh-rsa", b"ssh-ed25519", b"ecdsa-sha2-nistp256")
+                and not host.startswith(b"@")):
+            return b" ".join((host, kind, key)) + b"\n"
+    except (KeyError, OSError, TypeError, ValueError):
+        pass
+    raise DeviceError("Chave pública cadastrada ausente ou divergente.")
+
+
+def _options(olt, keys):
+    try:
+        host = str(ipaddress.IPv4Address(olt["host"]))
+        login, port, timeout = olt["username"], olt["ssh_port"], olt["timeout"]
+        if (olt["driver"] != "zte-c300" or not _HOST.fullmatch(login)
+                or type(port) is not int or not 1 <= port <= 65535
+                or type(timeout) is not int or not 1 <= timeout <= 120):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise DeviceError("Parâmetros SSH inválidos.") from None
+    args = [
+        "-F", "none", "-tt", "-e", "none", "-p", str(port),
+        "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no",
+        "-oGlobalKnownHostsFile=/dev/null", f"-oUserKnownHostsFile={keys}",
+        "-oPreferredAuthentications=password", "-oNumberOfPasswordPrompts=1",
+        f"-oConnectTimeout={timeout}", "-oServerAliveInterval=15",
+        "-oServerAliveCountMax=3", "-oClearAllForwardings=yes",
+    ]
+    if olt.get("legacy") is True:
+        args += ["-oHostKeyAlgorithms=+ssh-rsa", "-oCiphers=+aes128-cbc"]
+    return args + ["-l", login, host]
+
+
+class _Session:
+    def __init__(self, olt, password, enable):
+        self.olt, self._password, self._enable = olt, password, enable
+        self._term = None
+        self._next = 0.0
+
+    def close(self):
+        if self._term is not None:
+            try:
+                self._term.close(force=True)
+            except (OSError, pexpect.ExceptionPexpect):
+                pass
+            self._term = None
+
+    def _connect(self):
+        if not all(type(s) is str and 0 < len(s) <= 256 and s.isprintable()
+                   for s in (self._password, self._enable)):
+            raise DeviceError("Credenciais SSH indisponíveis ou inválidas.")
+        key = _pinned_key(self.olt)
+        with TemporaryDirectory(dir="/tmp", prefix="olt-") as folder:
+            keys = Path(folder) / "known_hosts"
+            keys.write_bytes(key)
+            args = _options(self.olt, keys)
+            try:
+                self._term = pexpect.spawn(
+                    "/usr/bin/ssh", args, encoding="utf-8", codec_errors="replace",
+                    echo=False, timeout=self.olt["timeout"], dimensions=(48, 512),
+                    env={"LC_ALL": "C", "TERM": "dumb", "PATH": "/usr/bin:/bin"},
+                )
+                self._term.expect(_PASSWORD)
+                self._term.sendline(self._password)
+                prompt = self._term.expect([_USER, _PRIV, _CONFIG, _PASSWORD])
+                if prompt == 0:
+                    self._term.sendline("enable")
+                    prompt = self._term.expect([_PASSWORD, _PRIV, _CONFIG, _USER])
+                    if prompt == 0:
+                        self._term.sendline(self._enable)
+                        self._term.expect(_PRIV)
+                        return
+                if prompt == 1:
+                    return
+            except (OSError, pexpect.ExceptionPexpect):
+                pass
+        raise DeviceError("Falha na conexão, autenticação ou modo privilegiado.")
+
+    def _receive(self, command):
+        # O prazo total não se renova a cada página. Configuração completa
+        # recebe uma janela maior, limitada mesmo com paginação infinita.
+        full = command == "show running-config"
+        deadline = time.monotonic() + self.olt["timeout"] * (12 if full else 2)
+        chunks = []
+        window = ""
+        size = 0
+        while time.monotonic() < deadline and size < 8_000_000:
+            chunk = self._term.read_nonblocking(65536, timeout=max(0, deadline-time.monotonic()))
+            size += len(chunk)
+            chunks.append(chunk)
+            # Considerar prompts/paginadores fragmentados entre leituras.
+            window = (window + chunk)[-512:]
+            tail = _ANSI.sub("", window).replace("\r", "")
+            if _MORE.search(tail):
+                self._term.send(" ")
+                chunks.append("\n")
+                window = "\n"
+            elif _CONFIG.search(tail) or _USER.search(tail) or _PASSWORD.search(tail):
+                raise DeviceError("Modo de terminal incorreto ao concluir a consulta.")
+            elif _PRIV.search(tail):
+                raw = _ANSI.sub("", "".join(chunks)).replace("\r", "")
+                raw = re.sub(r"\\\n[ \t]*", "", raw)
+                raw = re.sub(r"(?i)-+\s*more\s*-+(?:[ \t]*\([^\n]*?\))?[ \t\x08]*", "", raw)
+                raw = _PRIV.sub("", raw).replace("\x08", "").strip()
+                if raw.startswith(command):
+                    raw = raw[len(command):].strip()
+                if command == "show gpon onu uncfg" and _NO_PENDING.fullmatch(raw):
+                    return raw
+                error = re.search(r"(?im)^\s*%(?:Code\s+([0-9]+))?", raw)
+                if error:
+                    code = error[1] or "desconhecido"
+                    raise DeviceError(f"Erro da CLI ZTE (código {code}).")
+                if not raw:
+                    raise DeviceError("Resposta sem dados.")
+                return raw
+        raise _Disconnected("Tempo ou volume de resposta excedido.")
+
+    def read(self, command):
+        allow(command)
+        for attempt in range(2):
+            if self._term is None:
+                self._connect()
+            time.sleep(max(0, self._next - time.monotonic()))
+            self._next = time.monotonic() + 0.5
+            try:
+                self._term.sendline(command)
+                return self._receive(command)
+            except (_Disconnected, OSError, pexpect.EOF, pexpect.TIMEOUT):
+                self.close()
+                if attempt:
+                    raise DeviceError("Consulta interrompida ou sem prompt final.") from None
+            except pexpect.ExceptionPexpect:
+                raise DeviceError("Falha do terminal SSH.") from None
+
+
+@contextmanager
+def session(olt, password, enable):
+    with _turn((olt["host"], olt["ssh_port"])):
+        connection = _Session(olt, password, enable)
+        try:
+            yield connection
+        finally:
+            connection.close()

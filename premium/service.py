@@ -1,0 +1,103 @@
+"""Shared authorization and application operations, independent of HTTP."""
+from . import settings, zte
+from .auth import Auth
+from .db import Conflict, Database
+from .inventory import Inventory
+from .sync import Scheduler
+
+LISTS = ("cards", "ports", "models", "profiles", "vlans", "onus", "pending", "history", "alarms")
+PLAN_FIELDS = set("olt_id rack shelf slot pon onu_id serial model name description user_vlan vlan upload download template".split())
+
+
+def require(user, *roles):
+    if not user or user["role"] not in roles:
+        raise PermissionError("Permissão insuficiente.")
+
+
+def fields(data, expected):
+    if not isinstance(data, dict) or set(data) != set(expected):
+        raise ValueError("Parâmetros ausentes ou não permitidos.")
+
+
+class Service:
+    def __init__(self, db: Database, *, simulated=False):
+        self.db = db
+        self.auth = Auth(db)
+        self.inventory = Inventory(db)
+        self.simulated = simulated
+        self.scheduler = Scheduler(self.inventory, db)
+
+    def initialize(self):
+        self.db.init()
+        if not self.inventory.olts():
+            self.inventory.save_olt(settings.AMARO)
+
+    def lookup(self, oid):
+        if not isinstance(oid, str) or not settings.SLUG.fullmatch(oid):
+            raise ValueError("Identificador de OLT inválido.")
+        for olt in self.inventory.olts():
+            if olt["id"] == oid:
+                return olt
+        raise ValueError("OLT não cadastrada.")
+
+    def overview(self, user):
+        require(user, "admin", "operator", "viewer")
+        olts = self.inventory.olts()
+        result = {k: [] for k in LISTS}
+        for olt in olts:
+            with self.scheduler.guard:
+                olt["syncing"] = olt["id"] in self.scheduler.active
+            snapshot = self.inventory.snapshot(olt["id"])
+            for k in LISTS:
+                result[k].extend(dict(r, olt_id=olt["id"]) for r in snapshot[k])
+        backups = []
+        if user["role"] == "admin":
+            from .backup import listings
+            backups = listings(settings.BACKUPS)
+        return dict(result, olts=olts, templates=settings.TEMPLATES, backups=backups,
+                    simulated=self.simulated, read_only=True)
+
+    def save(self, user, data):
+        require(user, "admin")
+        olt = settings.validated_olt(data)
+        with self.scheduler.guard:
+            if olt["id"] in self.scheduler.active:
+                raise Conflict("Espere a coleta terminar para editar o cadastro.")
+            for other in self.inventory.olts():
+                if other["id"] == olt["id"]:
+                    if any(olt[k] != other[k] for k in settings.IDENTITY):
+                        raise Conflict("Identidade fixa. Cadastre o novo equipamento separadamente.")
+                elif olt["host"] == other["host"] and olt["ssh_port"] == other["ssh_port"]:
+                    raise Conflict("Endereço e porta já cadastrados.")
+            if olt["enabled"]:
+                if self.simulated:
+                    raise PermissionError("Coleta real indisponível no laboratório.")
+                try:
+                    settings.credentials(olt)
+                except (OSError, ValueError):
+                    raise Conflict("Prepare as credenciais e a chave da OLT no servidor.") from None
+            self.inventory.save_olt(olt)
+            self.db.audit(user["username"], "olt.save", f'{olt["id"]} enabled={olt["enabled"]}')
+        return {"message": "Cadastro local salvo."}
+
+    def simulate(self, user, plan, *, reserve):
+        require(user, "operator", "admin")
+        fields(plan, PLAN_FIELDS)
+        olt = self.lookup(plan["olt_id"])
+        oid, actor = olt["id"], user["username"]
+        try:
+            if olt["status"] != "online":
+                raise Conflict("Sincronize a OLT antes de simular.")
+            snapshot = self.inventory.snapshot(oid)
+            commands = zte.simulate(plan, snapshot)
+            if reserve:
+                self.inventory.reserve(oid, plan["pon"], plan["onu_id"], plan["serial"], actor)
+            elif plan["onu_id"] not in self.inventory.available(oid, plan["pon"]):
+                raise Conflict("ID indisponível.")
+        except ValueError:
+            self.db.audit(actor, "simulation.rejected", oid)
+            raise
+        self.db.audit(actor, "simulation.preview", oid)
+        return {"commands": commands, "read_only": True,
+                "message": ("Simulação concluída. ID reservado por 5 minutos. " if reserve else
+                            "Prévia sem reserva. ") + "Nenhum comando foi enviado à OLT."}
