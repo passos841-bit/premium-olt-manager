@@ -9,6 +9,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from . import retention
 from .db import Conflict, Database, now_iso, safe_detail
 
 _OLT_KEYS = set(
@@ -206,6 +207,7 @@ def _observe(tx, olt, at, alarms, previous, new):
             alarms.set(condition, state == condition, serial, pon)
     if state != previous.get("state"):
         _record(tx, olt["id"], at, "state", serial=serial, pon=pon, state=state)
+        retention.state_event(tx, olt["id"], serial, pon, at, previous.get("state"), state)
 
     if "services" in new:
         current["config_at"] = at
@@ -235,6 +237,9 @@ def _observe(tx, olt, at, alarms, previous, new):
         prior = previous.get("rx_dbm", previous.get("onu_rx"))
         current.update(rx_dbm=rx, rx_at=rx_at)
         limit, delta = olt.get("rx_limit"), olt.get("delta_limit")
+        # Uma amostra por ONU e ciclo. A leitura individual tem prioridade sobre a do lote.
+        retention.sample(tx, olt["id"], serial, rx_at, rx, "detail" if rx_at != at else "batch")
+        retention.power_events(tx, olt["id"], serial, pon, rx_at, rx, prior, limit, delta)
         if limit is not None:
             alarms.set("signal", rx <= limit, serial, pon)
         if prior is not None and delta is not None:
@@ -367,6 +372,21 @@ class Inventory:
                     "UPDATE olts SET status='online',last_sync=?,last_attempt=?,error=NULL,"
                     "catalog=? WHERE id=?", at, at, _encode(catalog), olt_id,
                 )
+
+    def rx_series(self, olt_id, serial, period):
+        with self.db.transaction() as tx:
+            olt = _summary(_olt(tx, olt_id))
+        return dict(retention.series(self.db, olt_id, serial, period, olt["optical_interval"]),
+                    rx_limit=olt.get("rx_limit"))
+
+    def maintain(self):
+        return retention.maintain(self.db)
+
+    def storage(self, olt_id=None):
+        olts = self.olts()
+        olt = next((o for o in olts if o["id"] == olt_id), olts[0] if olts else None)
+        total = sum(len(self.snapshot(o["id"])["onus"]) for o in olts)
+        return retention.storage(self.db, total or None, olt["optical_interval"] if olt else 1800)
 
     def record_run(self, olt_id, kind, seconds, commands, onus, ok):
         """Duração e número de comandos de cada ciclo, para medir o impacto na OLT."""

@@ -27,11 +27,11 @@ class LocalMCP(TestCase):
     def test_all_tools_no_connection_or_reservation(self):
         self.start("operator")
         listed = self.rpc("tools/list")["result"]["tools"]
-        self.assertEqual(len(listed), 16)
+        self.assertEqual(len(listed), 17)
         with patch("premium.zte.driver._Session._connect", side_effect=AssertionError):
             for item in listed:
                 name = item["name"]
-                params = dict(plan(), serial="INVP0000A002") if name != "simulate_provisioning" else plan()
+                params = dict(plan(), serial="INVP0000A002", period="7d") if name != "simulate_provisioning" else plan()
                 args = {k: params[k] for k in INPUTS[name]}
                 reply = self.rpc("tools/call", name=name, arguments=args)["result"]
                 self.assertFalse(reply.get("isError"), name)
@@ -44,7 +44,7 @@ class LocalMCP(TestCase):
         self.start("viewer")
         for name in ("ssh", "write", "sync", "create_user", "simulate_provisioning"):
             self.assertIn("error", self.rpc("tools/call", name=name, arguments=plan()))
-        self.assertEqual(len(self.rpc("tools/list")["result"]["tools"]), 15)
+        self.assertEqual(len(self.rpc("tools/list")["result"]["tools"]), 16)
         self.server.token = ""
         self.assertIn("error", self.rpc("tools/list"))
 

@@ -1,12 +1,12 @@
 import { $, html, render, date, brand, icon, iconButton, themeButton, option, empty } from './ui.js'
-import { dashboard, lineChart } from './charts.js'
+import { dashboard, rxChart, periods } from './charts.js'
 import { prepare, titles, groups, roles, admin, needsAdmin, baseQuery, listing, results, matching, csvContent, onuDetails, onuTimeline } from './pages.js'
 import { login, newUser, disableUser, oltForm, oltBody, pendingKey, provision, planForm, planBody, suggest, preview } from './forms.js'
 
 const root = $('#app'), dialog = $('#dialog')
 const state = {
   user:null, data:null, snapshot:null, page:'dashboard', olt:'', query:baseQuery(),
-  pending:'', chart:{}, failed:false, version:0, open:false, compact:false
+  pending:'', chart:{}, rxPeriod:'24h', detailRow:null, failed:false, version:0, open:false, compact:false
 }
 const mobile = matchMedia('(max-width: 960px)')
 let lastInput = Date.now()
@@ -249,8 +249,20 @@ async function loadIds() {
     if (node.isConnected && key===state.pending) node.textContent=e.message
   }
 }
+async function loadRx(row, node, period, scope) {
+  if (!node) return
+  try {
+    const params=new URLSearchParams({olt_id:row.olt_id,serial:row.serial,period})
+    const data=await api('rx?'+params)
+    if (!node.isConnected) return
+    if (scope==='dashboard') state.chart.series={key:row.key,period,data}
+    render(node,rxChart(data))
+  } catch(e) { if (node.isConnected) render(node,empty(e.message,'alert')) }
+}
 async function detail(row) {
-  modal(row.serial,onuDetails(row))
+  state.detailRow=row
+  modal(row.serial,onuDetails(row,state.rxPeriod))
+  loadRx(row,$('#rx-series'),state.rxPeriod,'modal')
   const node=$('#onu-history')
   try {
     const params=new URLSearchParams({olt_id:row.olt_id,serial:row.serial})
@@ -263,10 +275,13 @@ async function loadOpticalSeries() {
   const row = state.data.onus.find(onu=>onu.key===key)
   const node = $('#optical-series')
   if (!row || !node) return
-  const params = new URLSearchParams({olt_id:row.olt_id,serial:row.serial})
+  const period = state.chart.period || '24h'
+  const params = new URLSearchParams({olt_id:row.olt_id,serial:row.serial,period})
   try {
-    const history = await api('history?'+params)
-    if (node.isConnected && key===state.chart.onu) render(node,lineChart(history))
+    const data = await api('rx?'+params)
+    if (!node.isConnected || key!==state.chart.onu || period!==(state.chart.period || '24h')) return
+    state.chart.series = {key,period,data}
+    render(node,rxChart(data))
   } catch(e) {
     if (node.isConnected && key===state.chart.onu) render(node,empty(e.message,'alert'))
   }
@@ -287,6 +302,20 @@ async function perform(button) {
   const rows=data && (index!=null || action==='export') ? matching(data[page],query) : []
   const row=rows[Number(index)]
   switch(action) {
+    case 'period': {
+      if (!Object.hasOwn(periods,button.dataset.period)) break
+      if (button.dataset.scope==='dashboard') {
+        state.chart.period=button.dataset.period
+        state.chart.series=null
+        paint()
+      } else if (state.detailRow && $('#rx-series')) {
+        state.rxPeriod=button.dataset.period
+        document.querySelectorAll('.tabs[data-scope=modal] button').forEach(b=>b.setAttribute('aria-pressed',String(b===button)))
+        $('#rx-series').textContent='Carregando…'
+        loadRx(state.detailRow,$('#rx-series'),state.rxPeriod,'modal')
+      }
+      break
+    }
     case 'theme': {
       const rootEl=document.documentElement
       const theme=rootEl.dataset.theme==='light'?'dark':'light'
@@ -380,6 +409,7 @@ document.addEventListener('change',({target})=>{
     case 'availability-olt': state.chart.olt=target.value; paint(); break
     case 'optical-onu':
       state.chart.onu=target.value
+      state.chart.series=null
       $('#optical-series').textContent='Carregando histórico…'
       loadOpticalSeries()
       break

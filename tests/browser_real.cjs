@@ -93,6 +93,16 @@ async function test() {
     await page.locator('[data-action=details]').first().click()
     await page.locator('.facts').waitFor()
     assert.doesNotMatch(await page.locator('.facts').innerText(), BAD)
+    // Gráfico de Rx por período: cada aba carrega a série ou mostra um estado vazio explicado
+    await page.locator('#rx-series svg, #rx-series .empty').first().waitFor()
+    for (const period of ['24h','7d','30d','90d','1y']) {
+      await page.locator(`.tabs[data-scope=modal] [data-period="${period}"]`).click()
+      await page.locator(`.tabs[data-scope=modal] [data-period="${period}"][aria-pressed=true]`).waitFor()
+      await page.locator('#rx-series svg, #rx-series .empty').first().waitFor()
+      await delay(150)
+      assert.doesNotMatch(await page.locator('#rx-series').innerText(), BAD, 'gráfico Rx ' + period)
+    }
+    report.rxChart = (await page.locator('#rx-series').innerText()).slice(0, 80)
     await page.keyboard.press('Escape')
     // Portas, modelos, alarmes
     await nav('ports'); assert.equal(await total(), expected.ports)

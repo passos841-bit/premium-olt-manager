@@ -10,6 +10,8 @@ Origem HTTPS do painel. O contrato dos objetos está em [contract.md](contract.m
 | POST /api/logout | viewer | objeto vazio | sessão revogada |
 | GET /api/overview | viewer | nenhuma | catálogos, estados, alarmes, amostras, templates e indicador simulated |
 | GET /api/history | viewer | query olt_id e serial | até 1000 eventos da ONU |
+| GET /api/rx | viewer | query olt_id, serial e period (24h, 7d, 30d, 90d, 1y) | pontos (média, mín., máx.), eventos, interrupções, gap_seconds e rx_limit. Ver RETENCAO.md |
+| GET /api/storage | admin | nenhuma | linhas e bytes do histórico, crescimento e estimativa |
 | GET /api/available | viewer | query olt_id e pon | ids livres, lista vazia em estado incerto |
 | POST /api/sync | operator | olt_id | coleta aceita para execução em segundo plano |
 | POST /api/simulate | operator | objeto plan completo | commands, message, read_only e reserva local |

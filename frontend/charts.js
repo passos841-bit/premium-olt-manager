@@ -50,6 +50,67 @@ function distribution(rows, key) {
     </button>`)}</div>`
 }
 
+export const periods = {'24h':'24 horas','7d':'7 dias','30d':'30 dias','90d':'90 dias','1y':'1 ano'}
+const eventLabels = {los:'Perda de sinal (LOS)', dying_gasp:'DyingGasp', offline:'ONU offline', recovery:'Recuperação',
+  critical:'Sinal crítico', critical_recovered:'Sinal recuperado', change:'Variação relevante'}
+const eventColors = {los:'var(--red)', dying_gasp:'var(--muted)', offline:'var(--muted)', recovery:'var(--green)',
+  critical:'var(--amber)', critical_recovered:'var(--green)', change:'var(--violet)'}
+const resolutionLabels = {raw:'leituras individuais', hour:'médias por hora', '6h':'médias por 6 horas', day:'médias diárias'}
+
+/** Seletor de período. `scope` identifica o gráfico que será recarregado. */
+export const periodTabs = (current, scope) => html`<div class="tabs" role="group" aria-label="Período do gráfico" data-scope="${scope}">
+  ${Object.entries(periods).map(([key,label])=>html`<button type="button" class="small" data-action="period" data-scope="${scope}" data-period="${key}" aria-pressed="${key===current}">${label}</button>`)}</div>`
+
+/** Potência Rx de uma ONU. Linha interrompida é falta de leitura. Faixa vermelha é LOS real.
+ * @param {{points:object[], events:object[], outages:object[], since:string, until:string, gap_seconds:number, rx_limit:number, resolution:string, period:string}} s */
+export function rxChart(s) {
+  const from = Date.parse(s.since), to = Date.parse(s.until), span = to - from
+  const at = t => Date.parse(t)
+  const points = s.points.filter(p => Number.isFinite(at(p.t)) && Number.isFinite(p.avg))
+  const down = s.outages.map(o => ({...o, a:Math.max(from,at(o.at)), b:o.to ? Math.min(to,at(o.to)) : to}))
+  if (!points.length) {
+    const lost = down.find(o => o.kind==='los')
+    return empty(lost ? 'Sem leitura: a ONU esteve em perda de sinal (LOS) neste período.'
+      : down.length ? 'Sem leitura: a ONU esteve fora de operação neste período.'
+      : 'Nenhuma leitura neste período. A ONU pode não ter sido consultada ainda.','monitor')
+  }
+  const lows = points.map(p=>p.min ?? p.avg), highs = points.map(p=>p.max ?? p.avg)
+  const limit = Number.isFinite(s.rx_limit) ? s.rx_limit : null
+  const low = Math.floor(Math.min(...lows, limit ?? Infinity))-1, high = Math.ceil(Math.max(...highs, limit ?? -Infinity))+1
+  const x = t => 8 + 444*((at(t)-from)/span), y = v => 8 + 124*(high-v)/(high-low)
+  const segments = [[]]
+  points.forEach((p,i)=>{ if (i && (at(p.t)-at(points[i-1].t))/1000 > s.gap_seconds) segments.push([]); segments.at(-1).push(p) })
+  const band = segments.filter(seg=>seg.length>1 && s.resolution!=='raw').map(seg =>
+    `M${seg.map(p=>`${x(p.t)},${y(p.max)}`).join('L')}L${[...seg].reverse().map(p=>`${x(p.t)},${y(p.min)}`).join('L')}Z`)
+  const total = points.reduce((n,p)=>n+(p.n||1),0)
+  const mean = points.reduce((n,p)=>n+p.avg*(p.n||1),0)/total
+  const last = points.at(-1)
+  // Só conta como "sem leitura" a lacuna que nenhuma perda de sinal ou parada da ONU explica.
+  const gaps = segments.slice(1).filter((seg,i) => {
+    const start = at(segments[i].at(-1).t), end = at(seg[0].t)
+    return !down.some(o => o.a<end && o.b>start)
+  }).length
+  const dense = points.length>40
+  return html`<div class="trend rx">
+    <div class="trend-info"><strong>${number(last.avg)} dBm</strong>
+      <small>${periods[s.period]} · ${resolutionLabels[s.resolution]} · ${number(total)} leitura${total===1?'':'s'} · média ${number(Math.round(mean*100)/100)} · mín ${number(Math.min(...lows))} · máx ${number(Math.max(...highs))}</small></div>
+    <div class="plot"><div class="ticks">${[high,(high+low)/2,low].map(v=>html`<span>${number(Math.round(v*10)/10)}</span>`)}</div>
+      <svg viewBox="0 0 460 150" preserveAspectRatio="none" role="img" aria-label="Potência Rx em dBm, ${periods[s.period]}">
+        <path d="M0 8h460M0 70h460M0 132h460" stroke="var(--line)" stroke-dasharray="4 4"/>
+        ${down.map(o=>html`<rect x="${x(new Date(o.a).toISOString())}" y="8" width="${Math.max(2,444*((o.b-o.a)/span))}" height="124"
+          fill="${o.kind==='los'?'var(--red)':'var(--muted)'}" opacity=".16"><title>${eventLabels[o.kind]}${o.to?'':' · em andamento'}</title></rect>`)}
+        ${limit!==null ? html`<path d="M0 ${y(limit)}h460" stroke="var(--red)" stroke-dasharray="6 3" opacity=".7"><title>Limite crítico ${number(limit)} dBm</title></path>` : null}
+        ${band.map(d=>html`<path d="${d}" fill="var(--violet)" opacity=".16"/>`)}
+        ${segments.map(seg=>html`<polyline points="${seg.map(p=>`${x(p.t)},${y(p.avg)}`).join(' ')}" stroke="var(--violet)" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/>`)}
+        ${dense ? null : points.map(p=>html`<circle cx="${x(p.t)}" cy="${y(p.avg)}" r="3.5" fill="var(--violet)" stroke="var(--card)" tabindex="0" aria-label="${date(p.t)} · ${number(p.avg)} dBm"><title>${date(p.t)} · ${number(p.avg)} dBm</title></circle>`)}
+        ${s.events.filter(e=>at(e.at)>=from).map(e=>html`<circle cx="${x(e.at)}" cy="142" r="3.5" fill="${eventColors[e.kind]}"><title>${date(e.at)} · ${eventLabels[e.kind]}${Number.isFinite(e.rx)?' · '+number(e.rx)+' dBm':''}</title></circle>`)}
+      </svg>
+    </div>
+    <footer class="axis"><small>${date(s.since)}</small><small>${date(s.until)}</small></footer>
+    <small class="gap-note">${gaps ? `${gaps} ${gaps===1?'interrupção':'interrupções'} sem leitura (linha cortada). ` : ''}Faixa vermelha: perda de sinal (LOS). Faixa cinza: ONU fora de operação. Pontos abaixo: eventos.</small>
+  </div>`
+}
+
 export const chronological = (a,b) => Date.parse(a.at) - Date.parse(b.at)
 
 /** Histórico em ordem temporal. Pontos com o mesmo horário continuam distinguíveis por título.
@@ -133,10 +194,10 @@ export function dashboard(data, chosen) {
   const offline = current(onus.filter(o => ['LOS','DyingGasp','offline'].includes(o.state)).length)
   const active = alarms.filter(a => !a.resolved_at).sort((a,b) => chronological(b,a))
   const firstOlt = olts.find(o => o.id===chosen.olt) || olts[0]
-  const opticalOnus = onus.filter(o => o.optical_at || o.onu_rx != null)
-  const firstOnu = opticalOnus.find(o => o.key===chosen.onu) || opticalOnus.find(o=>history.some(
-    p=>p.kind==='optical' && p.olt_id===o.olt_id && p.serial===o.serial
-  )) || opticalOnus[0]
+  const opticalOnus = onus.filter(o => o.rx_at || o.optical_at || o.onu_rx != null)
+  const firstOnu = opticalOnus.find(o => o.key===chosen.onu) || opticalOnus[0]
+  const period = chosen.period || '24h'
+  const series = chosen.series && chosen.series.key===firstOnu?.key && chosen.series.period===period ? chosen.series.data : null
   return html`
   <div class="metrics">
     ${stat('olts','OLTs',olts.length,'olt','cyan',[
@@ -159,7 +220,7 @@ export function dashboard(data, chosen) {
     ${card('Disponibilidade GPON',olts.length ? html`<select id="availability-olt" aria-label="OLT de disponibilidade">${olts.map(o=>option(o.id,o.name,firstOlt?.id))}</select>` : null,
       lineChart(history.filter(p=>p.olt_id===firstOlt?.id),false))}
     ${card('Potência óptica',opticalOnus.length ? html`<select id="optical-onu" aria-label="ONU de potência">${opticalOnus.map(o=>option(o.key,`${o.serial} · ${o.olt}`,firstOnu?.key))}</select>` : null,
-      html`<div id="optical-series">${lineChart(history.filter(p=>p.serial===firstOnu?.serial && p.olt_id===firstOnu?.olt_id))}</div>`)}
+      html`${periodTabs(period,'dashboard')}<div id="optical-series">${series ? rxChart(series) : empty('Carregando histórico…','monitor')}</div>`)}
     ${card('ONUs por modelo',link('models','Modelos'),distribution(onus,'model'))}
     ${card('ONUs por VLAN de rede',link('vlans','VLANs'),distribution(onus,'vlan'))}
     ${card('Alarmes ativos',link('alarms','Ver alarmes'),active.length ? active.slice(0,5).map(a=>html`

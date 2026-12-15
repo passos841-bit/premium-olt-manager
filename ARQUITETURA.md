@@ -37,3 +37,7 @@ Em produção a camada premium/db.py usa psycopg e transações PostgreSQL. SQLi
 7. Novas OLTs usam catálogos e limites próprios. A topologia distingue rack do caminho shelf/slot/porta. A versão atual rejeita duas portas que colidam nesse caminho. Só o formato C300 com autenticação de ONU por SN faz parte do driver inicial. Não há suporte validado para outros fabricantes.
 
 Os limites locais iniciais de −27 dBm e queda de 3 dB, capacidade de 128 IDs por PON e classe ainda desconhecida são parâmetros de implantação. Devem ser revisados por OLT conforme o plano óptico. O alerta de queda compara a recepção da ONU com a medição anterior. Os dados não acionam correção automática. Os templates são versões comuns do driver C300, com sugestões aprendidas das combinações observadas na própria OLT, priorizando a PON selecionada.
+
+## Histórico de potência Rx
+
+Camadas bruta, horária, diária e de eventos, consolidadas pelo agendador sem acesso à OLT (migração 003, premium/retention.py). Decisões e medições em RETENCAO.md.

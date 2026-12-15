@@ -45,6 +45,16 @@ export type EventSample = Optical & {
   kind:'optical' | 'availability' | 'state'; at:string; serial?:string; pon?:string
   state?:OnuState | 'online'; total?:number | null; online?:number | null
 }
+export type RxPeriod = '24h' | '7d' | '30d' | '90d' | '1y'
+export type RxEventKind = 'los' | 'dying_gasp' | 'offline' | 'recovery' | 'critical' | 'critical_recovered' | 'change'
+/** Resposta de GET rx. Instantes em UTC. Ausência de ponto é falta de leitura; LOS vem em outages. */
+export type RxSeries = {
+  period:RxPeriod; resolution:'raw' | 'hour' | '6h' | 'day'; since:string; until:string
+  gap_seconds:number; rx_limit:number
+  points:{t:string; n:number; avg:number; min:number; max:number}[]
+  events:{at:string; kind:RxEventKind; rx?:number | null; prev?:number | null}[]
+  outages:{kind:'los' | 'dying_gasp' | 'offline'; at:string; to:string | null}[]
+}
 export type Scoped<T> = T & {olt_id:string}
 export type Overview = {
   simulated:boolean; read_only:true; olts:Olt[]; onus:Onu[]; pending:Pending[]

@@ -24,3 +24,7 @@ Para uma nova instalação com operador, use a mesma linha com o papel operator.
 | simulate_provisioning | todos os campos do plano da [API](API.md) |
 
 A prévia pelo MCP não cria reserva, não substitui a conferência do operador e não altera a rede. Operações internas de sessão e auditoria usam o banco. Não existe ferramenta de SQL genérico, coleta sob demanda ou execução de texto. O teste `python3 -m unittest tests.test_mcp tests.test_deployment.DeploymentTests.test_mcp_subprocess -v` exercita protocolo, permissões e processo local com base descartável.
+
+## Histórico de Rx
+
+`get_onu_rx_history` (olt_id, serial, period: 24h, 7d, 30d, 90d ou 1y) é somente leitura e está disponível para leitor e operador. Total: 16 ferramentas para leitor e 17 para operador. Semântica em RETENCAO.md.

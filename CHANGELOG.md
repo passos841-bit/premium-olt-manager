@@ -30,3 +30,10 @@
 - Progresso da importação dos detalhes e classificação do sinal (normal, crítico, não consultado, indisponível) no painel, na API e no MCP.
 - `python -m premium validate` confere nomes, seriais, modelos, VLANs, perfis e templates sem expor identidades.
 - tests/browser_real.cjs percorre as 18 telas com uma cópia local do inventário.
+
+## 0.3.0 • 15/12/2026
+
+- Histórico de Rx em camadas (bruto 7 dias, hora 90, dia 365, eventos 365), sem amostras duplicadas, com limpeza automática e medição de crescimento (migração 003).
+- Gráficos por ONU de 24 h, 7 d, 30 d, 90 d e 1 ano, separando falta de leitura de LOS.
+- API `rx` e `storage`, comandos `maintain` e `storage`, ferramenta MCP `get_onu_rx_history`.
+- Testes de retenção em SQLite e PostgreSQL isolado. restore-drill passa a contar o histórico de Rx. Ver RETENCAO.md.

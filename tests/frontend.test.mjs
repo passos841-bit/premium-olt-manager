@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { html } from '../frontend/ui.js'
-import { dashboard, lineChart } from '../frontend/charts.js'
+import { dashboard, lineChart, rxChart, periodTabs, periods } from '../frontend/charts.js'
 import { baseQuery, csvContent, listing, matching, onuDetails, prepare, titles } from '../frontend/pages.js'
 import { oltForm, planBody, planForm, preview, provision, suggest } from '../frontend/forms.js'
 
@@ -195,4 +195,40 @@ test('registros retidos após ausência não duplicam ocupação nem totais',()=
   const data=prepare(input)
   assert.equal(data.onus.length,2)
   assert.equal(data.ports[0].count,2)
+})
+
+test('gráfico de Rx: períodos, lacunas sem leitura e perda de sinal real', () => {
+  const t = (h) => new Date(Date.UTC(2026,11,15,0,0,0) + h*3600e3).toISOString()
+  const base = {period:'24h', resolution:'raw', since:t(0), until:t(24), gap_seconds:5400, rx_limit:-27, events:[], outages:[]}
+  const pts = hs => hs.map(h=>({t:t(h), n:1, avg:-20-h/10, min:-20-h/10, max:-20-h/10}))
+  const continuous = rxChart({...base, points:pts([1,1.5,2,2.5])}).markup
+  assert.equal((continuous.match(/<polyline/g)||[]).length,1)
+  assert.match(continuous,/leituras individuais/)
+  // 10 horas sem leitura: a linha é cortada e o texto avisa
+  const gap = rxChart({...base, points:pts([1,1.5,12,12.5])}).markup
+  assert.equal((gap.match(/<polyline/g)||[]).length,2)
+  assert.match(gap,/1 interrupção sem leitura/)
+  assert.doesNotMatch(gap,/<rect[^>]*opacity/)
+  // LOS aparece como faixa e evento, sem confundir com a lacuna
+  const los = rxChart({...base, points:pts([1,1.5,12,12.5]), outages:[{kind:'los',at:t(3),to:t(11)}],
+    events:[{at:t(3),kind:'los',rx:null,prev:null},{at:t(11),kind:'recovery'},{at:t(12),kind:'critical',rx:-28,prev:-20}]}).markup
+  assert.match(los,/Perda de sinal \(LOS\)/)
+  assert.match(los,/var\(--red\)/)
+  assert.match(los,/Recuperação/)
+  assert.match(los,/Sinal crítico · -28|Sinal crítico/)
+  assert.doesNotMatch(los,/sem leitura \(linha cortada\)/)  // a lacuna é explicada pelo LOS
+  assert.match(rxChart({...base, points:pts([1,8,16])}).markup,/2 interrupções sem leitura/)
+  // Faixa mín-máx só em séries consolidadas
+  const hourly = rxChart({...base, period:'30d', resolution:'hour', points:[{t:t(1),n:2,avg:-21,min:-23,max:-19},{t:t(2),n:2,avg:-22,min:-24,max:-20}]}).markup
+  assert.match(hourly,/médias por hora/)
+  assert.match(hourly,/fill="var\(--violet\)" opacity=".16"/)
+  // Estados vazios distinguem ausência de leitura de perda de sinal
+  assert.match(rxChart({...base, points:[]}).markup,/Nenhuma leitura neste período/)
+  assert.match(rxChart({...base, points:[], outages:[{kind:'los',at:t(0),to:null}]}).markup,/perda de sinal \(LOS\)/)
+  assert.match(rxChart({...base, points:[], outages:[{kind:'dying_gasp',at:t(0),to:null}]}).markup,/fora de operação/)
+  assert.doesNotMatch(continuous+gap+los+hourly,/\[object Object\]|undefined|NaN|Infinity/)
+  const tabs = periodTabs('7d','modal').markup
+  for (const key of Object.keys(periods)) assert.match(tabs,new RegExp('data-period="'+key+'"'))
+  assert.deepEqual(Object.keys(periods),['24h','7d','30d','90d','1y'])
+  assert.match(tabs,/data-period="7d" aria-pressed="true"/)
 })

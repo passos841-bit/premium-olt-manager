@@ -13,6 +13,8 @@ ROUTES = {
     ("GET", "overview"): "Inventário, telemetria e catálogos",
     ("GET", "available"): "Identificadores livres na porta",
     ("GET", "history"): "Últimos eventos da ONU",
+    ("GET", "rx"): "Série de potência Rx da ONU por período",
+    ("GET", "storage"): "Tamanho e crescimento do histórico de potência",
     ("GET", "audit"): "Auditoria de operações",
     ("GET", "users"): "Contas locais",
     ("POST", "login"): "Autenticar",
@@ -121,6 +123,9 @@ class Api:
             if route == "history":
                 return svc.inventory.history(oid, data[key])
             return {"ids": svc.inventory.available(oid, data[key])}
+        if route == "rx":
+            fields(data, ("olt_id", "serial", "period"))
+            return svc.inventory.rx_series(svc.lookup(data["olt_id"])["id"], data["serial"], data["period"])
         if route == "simulate":
             return svc.simulate(user, data, reserve=True)
         if route == "sync":
@@ -135,6 +140,8 @@ class Api:
             return svc.save(user, data)
         if route == "audit":
             return svc.db.audits()
+        if route == "storage":
+            return svc.inventory.storage()
         if route == "users":
             if method == "GET":
                 return svc.auth.users()

@@ -23,6 +23,7 @@ INPUTS = {
     "list_olts": [], "get_olt_status": ["olt_id"], "get_sync_status": ["olt_id"],
     **{name: ["olt_id"] for name in LISTS},
     **{name: ["olt_id", "serial"] for name in DETAILS},
+    "get_onu_rx_history": ["olt_id", "serial", "period"],
     "get_available_onu_ids": ["olt_id", "pon"], "simulate_provisioning": sorted(PLAN_FIELDS),
 }
 
@@ -69,6 +70,8 @@ class Server:
                         optical_interval=full["optical_interval"],
                         progress=self.service.progress(full, inventory.snapshot(oid)["onus"]),
                         impact=inventory.impact(oid))
+        if name == "get_onu_rx_history":
+            return inventory.rx_series(oid, args["serial"], args["period"])
         if name == "get_available_onu_ids":
             return {"ids": inventory.available(oid, args["pon"])}
         if name == "simulate_provisioning":

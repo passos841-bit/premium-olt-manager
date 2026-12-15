@@ -129,3 +129,25 @@ O responsável validou o painel no navegador: 279 ONUs, 234 online, 45 offline (
 **Pendências.** Conferir os 14 nomes repetidos. Rodar o teste de PostgreSQL de integração (ignorado). Acompanhar a média real dos ciclos após 24 h sem a importação única antes de qualquer mudança de frequência. O histórico gráfico de Rx ainda só recebe as leituras individuais (o lote não grava série).
 
 Comando de retomada: `cd /root/premium-olt-manager && python3 -m unittest discover -v && node tests/frontend.test.mjs && docker compose exec panel python -m premium status && docker compose exec panel python -m premium validate`
+
+## Fase 15 • Histórico de potência Rx com retenção • 15/12/2026
+
+Implementado e em produção. READ_ONLY=true. Nenhuma escrita na OLT, MikroTik, VPN, clientes ou GPON. Volumes preservados. A sessão foi interrompida por queda de conexão e retomada sem refazer etapas. Política, semântica e tamanhos em RETENCAO.md.
+
+**Decisões.** Camadas em tabelas próprias (migração 003, só cria tabelas). Instantes UTC. Chave (olt, serial, instante) evita duplicar o ciclo. Bruto só sai depois de consolidado. Falta de leitura aparece como linha cortada. LOS, DyingGasp e offline vêm dos estados. Manutenção horária no agendador, sem OLT. Autovacuum mais cedo nas três tabelas de maior giro.
+
+**Migração em produção.** Backup verificado antes. Depois: history 537, alarms 56, onus 279 e audit 39, todos os identificadores anteriores presentes, contas 2, OLT 1. Backfill importou o histórico existente sem remover nada. Uma hora depois a manutenção horária tinha rodado sozinha, sem erro no log e sem amostra duplicada.
+
+**Evidências.**
+- PostgreSQL isolado (contêiner descartável, só loopback, já removido): 31 testes OK, inclusive integração antes pendente da Fase 14.
+- Recuperação: pg_dump e pg_restore da base simulada (513 mil linhas horárias) com checksums idênticos nas 5 tabelas, e a manutenção continuou na base restaurada.
+- `scripts/restore-drill` do backup real: 279 ONUs, 3 migrações, histórico Rx presente, sem sessões ou reservas.
+- Escala: 235 ONUs por 372 dias estabiliza em 150 MB de banco (projeção ≈170 MB com 279). Manutenção ≈0,9 s, consulta por ONU 40 a 100 ms. A primeira tentativa falhou por falta de espaço no tmpfs do contêiner de teste, não no código.
+- Telas: browser.cjs (18 telas) e browser_real.cjs com cópia temporária do inventário real (destruída), incluindo os 5 períodos, sem erro de console. Gráfico conferido em imagem nos dois temas. Corrigidos o plural "interrupções" e a contagem de lacuna já explicada por LOS.
+
+**Pendências.** Crescimento real por dia e mês: `python -m premium storage` mostra a partir do segundo dia de registros. Conferir após 7 dias (primeira limpeza do bruto). Conferir os 14 nomes repetidos (Fase 14) e a média dos ciclos após 24 h.
+
+**Retomada.**
+```sh
+cd /root/premium-olt-manager && docker compose ps && docker compose exec -T panel python -m premium storage && python3 -m unittest discover -v && node tests/frontend.test.mjs
+```

@@ -21,6 +21,6 @@ docker exec "$cid" psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE ROLE drill LOG
 docker exec "$cid" createdb -U postgres -O drill premium_drill
 docker compose exec -T backup cat "$folder/database.dump" | \
     docker exec -i "$cid" pg_restore --no-owner --no-acl --exit-on-error --single-transaction -U drill -d premium_drill
-docker exec "$cid" psql -U drill -d premium_drill -v ON_ERROR_STOP=1 -c 'SELECT (SELECT count(*) FROM olts) AS olts, (SELECT count(*) FROM onus WHERE seen=1) AS onus, (SELECT count(*) FROM schema_changes) AS migrations'
+docker exec "$cid" psql -U drill -d premium_drill -v ON_ERROR_STOP=1 -c 'SELECT (SELECT count(*) FROM olts) AS olts, (SELECT count(*) FROM onus WHERE seen=1) AS onus, (SELECT count(*) FROM schema_changes) AS migrations, (SELECT count(*) FROM rx_samples) AS rx_samples, (SELECT count(*) FROM rx_hourly) AS rx_hourly, (SELECT count(*) FROM rx_daily) AS rx_daily, (SELECT count(*) FROM rx_events) AS rx_events'
 test "$(docker exec "$cid" psql -U drill -d premium_drill -Atc 'SELECT (SELECT count(*) FROM sessions) + (SELECT count(*) FROM reservations) + (SELECT count(*) FROM attempts)')" = 0
 echo "Restauração isolada concluída."

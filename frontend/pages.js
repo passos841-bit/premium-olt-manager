@@ -1,5 +1,5 @@
 import { html, icon, iconButton, option, date, badge, empty, number } from './ui.js'
-import { lineChart, chronological } from './charts.js'
+import { lineChart, chronological, periodTabs } from './charts.js'
 /** @import { Overview, EventSample } from './types' */
 
 export const groups = {
@@ -243,13 +243,14 @@ export function listing(page, query, rows, user) {
     <div id="results">${results(page,query,rows,user)}</div>
   </section>`
 }
-export function onuDetails(onu) {
+export function onuDetails(onu, period='24h') {
   return html`<div class="facts">${onuFields.map(k=>html`<div><small>${caption('onus',k)}</small><strong>${cell(k,onu)}</strong></div>`)}</div>
-  <h3>Histórico individual</h3><div id="onu-history" aria-live="polite">Carregando…</div>`
+  <h3>Potência óptica Rx</h3>${periodTabs(period,'modal')}<div id="rx-series" aria-live="polite">Carregando…</div>
+  <h3>Eventos e medições individuais</h3><div id="onu-history" aria-live="polite">Carregando…</div>`
 }
 /** @param {EventSample[]} history */
 export function onuTimeline(history) {
-  return html`${lineChart(history)}<div class="timeline">${history.slice().sort((a,b)=>chronological(b,a)).map(p=>html`
+  return html`<div class="timeline">${history.slice().sort((a,b)=>chronological(b,a)).map(p=>html`
     <div class="event"><small>${date(p.at)}</small><span>${display('kind',p.kind)}</span>
       ${p.kind==='optical'?html`<code>ONU Rx ${number(p.onu_rx)} · OLT Rx ${number(p.olt_rx)} dBm</code>`:cell('state',p)}
     </div>`)}</div>`

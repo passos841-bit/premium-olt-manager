@@ -25,6 +25,7 @@ class Scheduler:
         self.next_try = {}
         self.pending_failures = {}
         self.stop = threading.Event()
+        self.last_maintenance = 0.0
 
     def request(self, oid, actor):
         with self.guard:
@@ -104,7 +105,19 @@ class Scheduler:
             with self.guard:
                 self.active.discard(oid)
 
+    def maintain(self):
+        """Consolida e limpa o histórico de Rx uma vez por hora. Não usa a OLT."""
+        if time.monotonic() - self.last_maintenance < 3600 and self.last_maintenance:
+            return
+        self.last_maintenance = time.monotonic() or 1.0
+        try:
+            self.inventory.maintain()
+        except Exception:
+            # Nunca derruba o agendador. Detalhes de banco não vão para logs.
+            self.last_maintenance = 0.0  # tenta de novo no próximo ciclo
+
     def tick(self):
+        self.maintain()
         with self.guard:
             for oid, (at, error, offline) in list(self.pending_failures.items()):
                 self.inventory.failure(oid, error, offline=offline, at=at)
