@@ -75,7 +75,8 @@ def profiles(raw, direction):
             if not values:
                 rows = [s.split() for s in _rows(block, r"(?:Type|SIR)\b") if s[0].isdigit()]
                 require(len(rows) == 1)
-                values = rows[0]
+                # Firmware V4.8 acrescenta PRIORITY e WEIGHT (N/A) ao TCONT.
+                values = rows[0][:len(keys)]
             entries.append((name, values))
     else:
         for line in _rows(raw, r"(?:Profile|Name|Index)\b"):
@@ -127,9 +128,25 @@ def pending(raw):
     return result
 
 
+def _join_wrapped_type(raw):
+    # A coluna Type tem 12 caracteres: HGU-MITRA/ASKY chega como "HGU-MITRA/A"
+    # e, na linha seguinte, "SKY" sob a mesma coluna. Reunir só esse caso.
+    lines = []
+    for line in raw.splitlines():
+        if not line.strip():
+            continue  # o paginador pode intercalar linhas em branco
+        word = line.split()
+        if (lines and len(word) == 1 and re.fullmatch(TOKEN, word[0]) and not _INDEX.match(line.strip())
+                and not re.match(r"Onu[- ]?Index\b", word[0], re.I) and _INDEX.match(lines[-1].strip())):
+            lines[-1] = re.sub(r"^(\s*\S+\s+\S+)", lambda m: m[1] + line.strip(), lines[-1], count=1)
+        else:
+            lines.append(line)
+    return "\n".join(lines)
+
+
 def baseinfo(raw, expected):
     result = {}
-    for pon, oid, fields in _onu_rows(raw):
+    for pon, oid, fields in _onu_rows(_join_wrapped_type(raw)):
         require(pon == expected and 1 <= oid <= 255 and oid not in result)
         require(len(fields) >= 4 and re.fullmatch(TOKEN, fields[0]))
         # Não importar senhas, LOIDs ou informações de autenticação livres.

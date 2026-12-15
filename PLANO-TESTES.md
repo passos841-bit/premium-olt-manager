@@ -1,0 +1,51 @@
+# Verificação e aceite
+
+Todos os testes normais usam bases descartáveis e equipamento simulado. Não apontar as suítes para a AMARO, banco de produção ou credenciais reais.
+
+## Regressão local
+
+```sh
+python3 -m unittest discover -v
+node tests/frontend.test.mjs
+python3 -m compileall -q premium tests
+node --experimental-strip-types --check frontend/types.d.ts
+scripts/git-local diff --check
+```
+
+O último comando do Node verifica sintaxe das declarações. Não substitui a verificação de tipos pelo tsc. Neste ambiente o executável Node 22 permite executar o arquivo de testes diretamente, sem subprocesso do executor de testes.
+
+| Camada | Critério de validação |
+|---|---|
+| SSH e CLI | Terminal simulado com login e enable, prompt dividido, paginação, desconexão, modo incorreto, pin errado, limites de fila e proibição das mutações |
+| Parsers | Duas HGUs históricas, potências em dBm e perdas em dB, estado, 62310, baixa completude, SN, perfis e separação de VLANs |
+| Persistência | Migrações repetíveis e conferidas, rollback, lote incompleto, retenção, troca de posição, falhas de banco e conflitos concorrentes |
+| Autenticação | Sessão aleatória, expiração, revogação, último administrador, tentativas por conta e IP, CSRF, origem e RBAC |
+| Provisionamento | Três templates, falha após cada confirmação simulada, proteção de seriais e posições, reconstrução do plano e ausência de transporte de escrita |
+| Interface | 18 páginas, modo sem coleta, filtros compostos, várias VLANs, CSV seguro, paginação, gráficos, exclusão de registros retidos e integração do plano |
+| MCP | Negociação pelo stdio, processo real com base temporária, lista por papel, 16 ferramentas do operador e recusa de parâmetros extras |
+| Backup | SHA-256, integridade SQLite, rotação preservando cópias válidas, recusa de destino existente, restauração e sessões removidas |
+| Implantação | Leitura estática de Compose, vínculos de dispositivo, geração e validação TLS e intenção de atribuição de UID por mock |
+
+## Dependências e testes pendentes
+
+Em máquina com rede e permissão para instalar no projeto, preparar ambiente virtual Python compatível e instalar `python3 -m pip install -r requirements-dev.txt`. As dependências diretas estão fixadas. A resolução transitiva, as imagens e seus digests precisam ser registrados após a primeira construção validada. Não houve geração de lock completo nesta sessão.
+
+Para PostgreSQL criar banco descartável isolado chamado premium_test. Fornecer a senha por PGPASSFILE 0600 em diretório privado. O teste verifica o nome do banco, cria um schema aleatório, testa migração, autenticação, importação e disputa de ID, e remove o schema que criou. A URL não precisa conter credenciais secretas.
+
+```sh
+PREMIUM_TEST_POSTGRES_URL=postgresql://testador@127.0.0.1/premium_test python3 -m unittest tests.test_db_pg -v
+```
+
+Para o Playwright, no ambiente virtual e em uma estação de teste com Chrome Headless Shell e permissão para loopback, executar na raiz do projeto os comandos abaixo.
+
+```sh
+npm install --ignore-scripts
+npx playwright install chromium --only-shell
+npm run test:browser
+```
+
+O processo Python abre FastAPI real por HTTPS em porta aleatória de 127.0.0.1, com base em memória. Só aceita o simulador. O teste usa credencial efêmera pelo pipe, confia no certificado efêmero somente nesse contexto, testa login, menu, tema, ações, busca, CSV, detalhes, cadastro protegido, simulação, resolução móvel e logout. Inspecionar artifacts/login.png, dashboard.png e mobile.png para legibilidade, foco, sobreposição, contraste e rolagem. Não há screenshots válidos nesta sessão.
+
+## Verificação de campo
+
+Depois da autorização de infraestrutura e do vínculo seguro, observar o primeiro ciclo e o primeiro rodízio completo. Comparar saídas sanitizadas dos comandos permitidos com os resultados do backend e de `python -m premium compare`. Validar em separado contagem de cadastros e pendências, VLANs configuradas e utilizadas, perfis reais, sinal, LOS, DyingGasp e timestamps. Mudança em relação a 279 ONUs exige reconciliação, nunca criação ou exclusão. As duas HGUs de referência já existem. Testar recuperação de serviço e restauração em ambiente isolado. Comprovar que a VPS não publica banco, painel de administração ou MCP e que SSH, WireGuard, PM2 e SmartOLT permanecem íntegros.

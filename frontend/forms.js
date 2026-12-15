@@ -41,7 +41,8 @@ export function login() {
         <div class="lock">${icon('lock',24)}</div>
         <h2>Acesse o painel</h2><p>Use sua conta do PREMIUM OLT MANAGER.</p>
         <label>Usuário<input name="username" required autocomplete="username" maxlength="48" autocapitalize="none" spellcheck="false" autofocus></label>
-        <label>Senha<span class="secret"><input type="password" required maxlength="128" autocomplete="current-password" name="password">${iconButton('reveal','Mostrar senha','eye')}</span></label>
+        <label for="login-password">Senha</label>
+        <span class="secret"><input type="password" id="login-password" required maxlength="128" autocomplete="current-password" name="password">${iconButton('reveal','Mostrar senha','eye')}</span>
         ${error}
         <button type="submit" class="primary">Entrar no painel ${icon('arrow')}</button>
         <small>${icon('audit',16)} OLT protegida em modo somente leitura</small>

@@ -69,7 +69,7 @@ class Server:
             return self.service.simulate(user, args, reserve=False)
         snap = inventory.snapshot(oid)
         if name in LISTS:
-            return {"olt": olt, "items": snap[LISTS[name]]}
+            return {"olt": olt, "items": [r for r in snap[LISTS[name]] if r.get("present", True)]}
         if name in DETAILS:
             for onu in snap["onus"]:
                 if onu["serial"] == args["serial"].upper():

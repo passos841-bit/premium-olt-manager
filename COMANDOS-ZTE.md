@@ -96,3 +96,9 @@ Aguardar a resposta e o prompt correto.
 Nunca repetir automaticamente comandos de escrita após timeout ou desconexão.
 
 Validar o estado real antes de decidir qualquer recuperação.
+
+## Escopo do driver entregue
+
+A expressão fechada em premium/zte/driver.py valida a linha inteira antes de abrir o terminal. Nem o navegador nem o MCP recebem um executor genérico. A entrada em enable pertence somente ao diálogo de autenticação. O coletor utiliza leituras selecionadas de acordo com placa, PON, estado e cursor. O show running-config completo é processado em memória apenas para a lista de VLANs e não é preservado. A sintaxe de versão continua sem confirmação. Nenhum comando alternativo foi acrescentado.
+
+A sessão simulada cobre os prompts e exemplos conhecidos. Para aceitar a integração, comparar as respostas reais sanitizadas das revisões locais de firmware sem despejar a configuração completa em arquivos, chamados, chats ou logs.

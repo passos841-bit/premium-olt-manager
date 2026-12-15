@@ -118,3 +118,9 @@ Implementar bloqueio de concorrência para impedir que operadores utilizem o mes
 Não excluir ONU automaticamente após falha parcial.
 
 O provisionamento real permanecerá desabilitado durante o desenvolvimento inicial.
+
+## Implementação desta versão
+
+O formulário exige escolha e conferência de modelo, template, VLANs e perfis. Sugestões usam combinações observadas para o tipo selecionado, com prioridade da PON. Os identificadores veip-v1, flow-v1 e flow-1ge-v1 correspondem aos três geradores de premium/zte/plans.py. A simulação aceita apenas nomes normalizados. Usa user-vlan no trecho OMCI e VLAN de rede no lado da rede do service-port. Mapeamentos com valores diferentes precisam de validação de campo antes de qualquer implementação futura de escrita.
+
+A API reconstrói registro, serviço e padrão OMCI a partir da prévia e compara com o plano. A reserva é exclusivamente local, com validade de cinco minutos. Outros sistemas, inclusive SmartOLT, não conhecem essa reserva. Não há pré-autorização para execução ou garantia de que o identificador permaneça livre na OLT. A etapa de aprovação de uma operação real não está habilitada. O simulador nunca informa que o cliente ficou online.

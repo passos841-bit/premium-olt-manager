@@ -1,0 +1,18 @@
+#!/bin/sh
+# Local, self-contained application tree. No download, network or system service.
+set -eu
+umask 077
+cd "$(dirname "$0")/.."
+python3 -c 'import pexpect, sqlite3, sys; assert sys.version_info >= (3,10)'
+mkdir -p .state/releases
+dest=$(mktemp -d "$PWD/.state/releases/runtime.XXXXXXXX")
+cp -R frontend premium templates.json "$dest/"
+find "$dest" -name '*.pyc' -delete
+(
+  cd "$dest"
+  python3 -c 'from premium.service import Service; from premium.db import Database; Service(Database(":memory:")).initialize()'
+)
+ln -s "releases/$(basename "$dest")" ".state/current.$$"
+mv -Tf ".state/current.$$" .state/current
+scripts/lab init
+scripts/lab status

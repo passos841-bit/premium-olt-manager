@@ -57,6 +57,30 @@ ONU Number: 0/4"""
             with self.assertRaises(p.Incomplete):
                 p.states(text, "1/8/1")
 
+    def test_baseinfo_wrapped_type_column(self):
+        raw = ("OnuIndex            Type        Mode    AuthInfo                State\n"
+               "-------------------------------------------------------------------\n"
+               "gpon-onu_1/8/1:1    HGU-MITRA   sn      SN:ZTEGC0000001         ready\n"
+               "gpon-onu_1/8/1:2    HGU-MITRA/A sn      SN:ZTEGC0000002         ready\n"
+               "                    SKY                                         \n"
+               "gpon-onu_1/8/1:3    HGU-MITRA/A sn      SN:ZTEGC0000003         ready\n \n"
+               "                             SKY                                         \n"
+               "gpon-onu_1/8/1:4    HGU-MITRA/A sn      SN:ZTEGC0000004         ready\n"
+               "SKY\n")
+        result = p.baseinfo(raw, "1/8/1")
+        self.assertEqual((result[1]["model"], result[2]["model"]), ("HGU-MITRA", "HGU-MITRA/ASKY"))
+        self.assertEqual(result[3]["model"], "HGU-MITRA/ASKY")
+        self.assertEqual(result[4]["model"], "HGU-MITRA/ASKY")
+
+    def test_tcont_v48_six_columns(self):
+        raw = ("Profile name :default  \n Type           FBW(kbps)   ABW(kbps)   MBW(kbps)   PRIORITY   WEIGHT    \n"
+               " 1              10000       0           0           N/A         N/A         \n \n"
+               "Profile name :SMARTOLT-IPTV-10M-UP  \n Type           FBW(kbps)   ABW(kbps)   MBW(kbps)   PRIORITY   WEIGHT    \n"
+               " 5              512         1024        11264       N/A         N/A         \n")
+        profiles = p.profiles(raw, "up")
+        self.assertEqual([x["name"] for x in profiles], ["default", "SMARTOLT-IPTV-10M-UP"])
+        self.assertEqual((profiles[1]["type"], profiles[1]["fbw"], profiles[1]["mbw"]), (5, 512, 11264))
+
     def test_profiles_and_units(self):
         sample = fixture()
         self.assertEqual(sample["profiles"][0]["mbw"], 1048064)

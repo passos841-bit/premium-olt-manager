@@ -24,6 +24,8 @@ _READS = re.compile(
 _NO_PENDING = re.compile(r"%Code\s+62310-GPONSRV\s*:\s*No related information to show\.")
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _MORE = re.compile(r"(?i)-+\s*more\s*-+(?:\s*\([^\n]*?\))?[ \t\x08]*\Z")
+# A OLT apaga o paginador com " \b\b \b..." e imprime o prompt na mesma linha.
+_ERASE = re.compile(r"(?:[ \t]*\x08)+[ \t]*")
 _USER = re.compile(r"(?m)^ZXAN>[ \t]*\Z")
 _PRIV = re.compile(r"(?m)^ZXAN#[ \t]*\Z")
 _CONFIG = re.compile(r"(?m)^ZXAN\(config[^)]*\)#[ \t]*\Z")
@@ -102,7 +104,11 @@ def _options(olt, keys):
         "-oServerAliveCountMax=3", "-oClearAllForwardings=yes",
     ]
     if olt.get("legacy") is True:
-        args += ["-oHostKeyAlgorithms=+ssh-rsa", "-oCiphers=+aes128-cbc"]
+        # A CPU da C300 leva ~16 s no DH de 4096 bits (group16) que o OpenSSH
+        # moderno prefere e ~3 s no group14-sha256. Fixar o KEX mais leve que
+        # o equipamento oferece, sem habilitar SHA-1 nem group1.
+        args += ["-oHostKeyAlgorithms=+ssh-rsa", "-oCiphers=+aes128-cbc",
+                 "-oKexAlgorithms=diffie-hellman-group14-sha256"]
     return args + ["-l", login, host]
 
 
@@ -148,8 +154,9 @@ class _Session:
                     env={"LC_ALL": "C", "TERM": "dumb", "PATH": "/usr/bin:/bin"},
                 )
                 try:
-                    # Permitir que o SSH comunique a causa antes do limite do PTY.
-                    self._term.expect(_PASSWORD, timeout=self.olt["timeout"] + 2)
+                    # O handshake legado é lento (KEX + CBC no equipamento).
+                    # Dar folga e deixar o SSH comunicar a causa antes do limite.
+                    self._term.expect(_PASSWORD, timeout=max(20, self.olt["timeout"] * 2))
                 except pexpect.EOF:
                     self._check_transport(self._term.before)
                     raise
@@ -186,7 +193,7 @@ class _Session:
             chunks.append(chunk)
             # Considerar prompts/paginadores fragmentados entre leituras.
             window = (window + chunk)[-512:]
-            tail = _ANSI.sub("", window).replace("\r", "")
+            tail = _ERASE.sub("", _ANSI.sub("", window).replace("\r", ""))
             if _MORE.search(tail):
                 self._term.send(" ")
                 chunks.append("\n")
@@ -197,7 +204,9 @@ class _Session:
                 raw = _ANSI.sub("", "".join(chunks)).replace("\r", "")
                 raw = re.sub(r"\\\n[ \t]*", "", raw)
                 raw = re.sub(r"(?i)-+\s*more\s*-+(?:[ \t]*\([^\n]*?\))?[ \t\x08]*", "", raw)
-                raw = _PRIV.sub("", raw).replace("\x08", "").strip()
+                raw = _ERASE.sub("", raw)
+                raw = re.sub(r"(?m)^[ \t]+(?=ZXAN#[ \t]*\Z)", "", raw)
+                raw = _PRIV.sub("", raw).strip()
                 if raw.startswith(command):
                     raw = raw[len(command):].strip()
                 if command == "show gpon onu uncfg" and _NO_PENDING.fullmatch(raw):

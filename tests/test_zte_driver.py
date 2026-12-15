@@ -67,7 +67,9 @@ class Terminal(unittest.TestCase):
         self.assertIn("-oUserKnownHostsFile=/tmp/keys", args)
         self.assertIn("-oHostKeyAlgorithms=+ssh-rsa", args)
         self.assertIn("-oCiphers=+aes128-cbc", args)
+        self.assertIn("-oKexAlgorithms=diffie-hellman-group14-sha256", args)
         args = driver._options(dict(self.olt, legacy=False), "/tmp/keys")
+        self.assertFalse([a for a in args if a.startswith("-oKexAlgorithms")])
         self.assertNotIn("-oHostKeyAlgorithms=+ssh-rsa", args)
         self.assertNotIn("-oCiphers=+aes128-cbc", args)
         self.assertNotIn(self.login, args)
@@ -165,6 +167,17 @@ print("Permission denied")
             result = terminal.read("show card")
             terminal._term.send.assert_called_once_with(" ")
             self.assertEqual(result.split(), "1 1 8 GTGH GTGHG 16 INSERVICE 1 1 10 SCXN SCXN 4 STANDBY".split())
+
+    def test_prompt_on_same_line_after_pager_erase(self):
+        # Última página termina no --More--: a OLT apaga e imprime o prompt na mesma linha.
+        with driver.session(self.olt, self.login, self.enable) as terminal:
+            terminal._term = Mock()
+            terminal._term.read_nonblocking.side_effect = [
+                "show card\r\n1 1 8 GTGH GTGHG 16 INSERVICE\r\n --More--",
+                " \x08\x08 \x08\x08 \x08\x08 \x08\x08 \x08\x08 \x08\x08 \x08ZXAN#"]
+            result = terminal.read("show card")
+            terminal._term.send.assert_called_once_with(" ")
+            self.assertEqual(result.split(), "1 1 8 GTGH GTGHG 16 INSERVICE".split())
 
     def test_wrong_mode_or_error_never_treated_as_success(self):
         for response in ("ZXAN(config)#", "ZXAN>", "ZXAN#", "%Code 123-X: invalid\r\nZXAN#",

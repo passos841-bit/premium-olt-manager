@@ -56,10 +56,9 @@ export const chronological = (a,b) => Date.parse(a.at) - Date.parse(b.at)
  * @param {EventSample[]} history
  */
 export function lineChart(history, optical=true) {
-  const points = history.filter(p => optical
-    ? p.kind==='optical' && Number.isFinite(p.onu_rx)
-    : p.kind==='availability' && Number.isFinite(p.online) && p.total > 0
-  ).sort(chronological).slice(-60)
+  const window = history.filter(p=>p.kind===(optical?'optical':'availability')).sort(chronological).slice(-60)
+  const points = window.filter(p => Number.isFinite(Date.parse(p.at)) && (optical
+    ? Number.isFinite(p.onu_rx) : Number.isFinite(p.online) && p.total > 0))
   if (!points.length) return empty('Nenhuma medição disponível para esta seleção.', 'monitor')
   const values = points.map(p => optical ? p.onu_rx : Math.round(p.online / p.total * 10000)/100)
   const min = optical ? Math.floor(Math.min(...values))-1 : 0
@@ -73,20 +72,26 @@ export function lineChart(history, optical=true) {
     y: 8 + 124*(max-v)/(max-min),
     label: `${date(points[i].at)} · ${number(v)} ${unit}`
   }))
-  const path = coords.map(({x,y}) => `${x},${y}`).join(' ')
+  // Não ligar amostras separadas por falhas de comunicação.
+  const segments = [[]]
+  coords.forEach(({x,y},i)=>{
+    if (i && window.indexOf(points[i])!==window.indexOf(points[i-1])+1) segments.push([])
+    segments.at(-1).push(`${x},${y}`)
+  })
+  const gaps = window.length - points.length
   return html`<div class="trend">
     <div class="trend-info"><strong>${number(values.at(-1))} ${unit}</strong>
       <small>${optical ? 'ONU Rx' : 'ONUs operacionais'} · ${values.length} amostra${values.length===1?'':'s'}</small></div>
     <div class="plot"><div class="ticks">${[max,(max+min)/2,min].map(v=>html`<span>${number(v)}</span>`)}</div>
       <svg viewBox="0 0 460 140" preserveAspectRatio="none" aria-label="Últimas medições em ${unit}">
         <path d="M0 8h460M0 70h460M0 132h460" stroke="var(--line)" stroke-dasharray="4 4"/>
-        <polygon points="8,132 ${path} 452,132" fill="${color}" opacity="${span ? .09 : 0}"/>
-        <polyline points="${path}" stroke="${color}" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        ${segments.map(segment=>html`<polyline points="${segment.join(' ')}" stroke="${color}" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/>`)}
         ${coords.map(({x,y,label}) => html`<circle cx="${x}" cy="${y}" r="${coords.length>15?2.5:4}"
           stroke="var(--card)" fill="${color}" tabindex="0" aria-label="${label}"><title>${label}</title></circle>`)}
       </svg>
     </div>
     <footer class="axis"><small>${date(points[0].at)}</small>${span ? html`<small>${date(points.at(-1).at)}</small>` : null}</footer>
+    ${gaps ? html`<small class="gap-note">Coletas sem medição válida · ${gaps}</small>` : null}
   </div>`
 }
 
@@ -103,7 +108,9 @@ export function dashboard(data, chosen) {
   const active = alarms.filter(a => !a.resolved_at).sort((a,b) => chronological(b,a))
   const firstOlt = olts.find(o => o.id===chosen.olt) || olts[0]
   const opticalOnus = onus.filter(o => o.optical_at || o.onu_rx != null)
-  const firstOnu = opticalOnus.find(o => o.key===chosen.onu) || opticalOnus[0]
+  const firstOnu = opticalOnus.find(o => o.key===chosen.onu) || opticalOnus.find(o=>history.some(
+    p=>p.kind==='optical' && p.olt_id===o.olt_id && p.serial===o.serial
+  )) || opticalOnus[0]
   return html`
   <div class="metrics">
     ${stat('olts','OLTs',olts.length,'olt','cyan',[
@@ -112,7 +119,8 @@ export function dashboard(data, chosen) {
     ])}
     ${stat('onus','ONUs autorizadas',count(onus.length),'onus','green',[dot(online,'online','green'),dot(offline,'offline','red')])}
     ${stat('pending','Aguardando autorização',count(pending.length),'pending','amber',html`<span>ONUs pendentes ${icon('arrow',13)}</span>`)}
-    ${stat('onus','Sinal crítico',current(onus.filter(o=>o.signal==='Crítico').length),'signal','red',html`<span>Potência de recepção ${icon('arrow',13)}</span>`,'Crítico')}
+    ${stat('onus','Sinal crítico',opticalOnus.some(o=>!o.stale && !o.optical_stale && Number.isFinite(o.onu_rx))
+      ? current(onus.filter(o=>o.signal==='Crítico').length) : null,'signal','red',html`<span>Potência de recepção ${icon('arrow',13)}</span>`,'Crítico')}
   </div>
   <div class="state-row">
     ${[['working','Operacionais',online,'green'],['LOS','LOS',stateCount('LOS'),'red'],['DyingGasp','DyingGasp',stateCount('DyingGasp'),'amber'],['offline','Offline sem causa',stateCount('offline'),'violet'],['unknown','Sem estado atual',unknown,'']].map(([state,label,n,color]) =>
@@ -123,7 +131,7 @@ export function dashboard(data, chosen) {
     ${card('Disponibilidade GPON',olts.length ? html`<select id="availability-olt" aria-label="OLT de disponibilidade">${olts.map(o=>option(o.id,o.name,firstOlt?.id))}</select>` : null,
       lineChart(history.filter(p=>p.olt_id===firstOlt?.id),false))}
     ${card('Potência óptica',opticalOnus.length ? html`<select id="optical-onu" aria-label="ONU de potência">${opticalOnus.map(o=>option(o.key,`${o.serial} · ${o.olt}`,firstOnu?.key))}</select>` : null,
-      lineChart(history.filter(p=>p.serial===firstOnu?.serial && p.olt_id===firstOnu?.olt_id)))}
+      html`<div id="optical-series">${lineChart(history.filter(p=>p.serial===firstOnu?.serial && p.olt_id===firstOnu?.olt_id))}</div>`)}
     ${card('ONUs por modelo',link('models','Modelos'),distribution(onus,'model'))}
     ${card('ONUs por VLAN de rede',link('vlans','VLANs'),distribution(onus,'vlan'))}
     ${card('Alarmes ativos',link('alarms','Ver alarmes'),active.length ? active.slice(0,5).map(a=>html`

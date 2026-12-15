@@ -28,7 +28,7 @@ export type Onu = Address & Optical & {
   onu_id:number; name?:string; model:string; physical_model?:string; description?:string
   user_vlan?:number; vlan?:number; services?:{vlan:number; user_vlan:number; service_port:number}[]
   upload?:string; download?:string; template?:TemplateId; admin?:string; omcc?:string; config?:string
-  state:OnuState; last_state?:OnuState; stale:boolean; updated_at:string
+  state:OnuState; last_state?:OnuState; stale:boolean; present?:boolean; updated_at:string
   optical_stale?:boolean; optical_at?:string; config_at?:string
 }
 export type EventSample = Optical & {

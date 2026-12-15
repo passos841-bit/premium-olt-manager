@@ -1,0 +1,26 @@
+#!/bin/bash
+# Restore one verified, trusted backup in a new container isolated from the network.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ ${1:-} =~ ^backup-[0-9]{8}T[0-9]{12}Z$ ]] || { echo "Informe o nome do conjunto verificado." >&2; exit 2; }
+folder="/run/backups/$1"
+docker compose exec -T backup python -m premium verify "$folder"
+cid=$(docker run --rm --detach --network none --memory 1g --entrypoint sh postgres:17.12-trixie -ec '
+  umask 077
+  head -c 36 /dev/urandom | base64 > /tmp/recovery-pass
+  chown postgres /tmp/recovery-pass
+  export POSTGRES_PASSWORD_FILE=/tmp/recovery-pass
+  exec docker-entrypoint.sh postgres
+')
+trap 'docker stop --time 10 "$cid" >/dev/null || true' EXIT
+for attempt in {1..60}; do
+    if docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
+    sleep 1
+done
+docker exec "$cid" psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE ROLE drill LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE'
+docker exec "$cid" createdb -U postgres -O drill premium_drill
+docker compose exec -T backup cat "$folder/database.dump" | \
+    docker exec -i "$cid" pg_restore --no-owner --no-acl --exit-on-error --single-transaction -U drill -d premium_drill
+docker exec "$cid" psql -U drill -d premium_drill -v ON_ERROR_STOP=1 -c 'SELECT (SELECT count(*) FROM olts) AS olts, (SELECT count(*) FROM onus WHERE seen=1) AS onus, (SELECT count(*) FROM schema_changes) AS migrations'
+test "$(docker exec "$cid" psql -U drill -d premium_drill -Atc 'SELECT (SELECT count(*) FROM sessions) + (SELECT count(*) FROM reservations) + (SELECT count(*) FROM attempts)')" = 0
+echo "Restauração isolada concluída."

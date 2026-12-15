@@ -1,0 +1,115 @@
+name: premium-olt-manager
+x-app: &app
+  image: premium-olt-manager:0.1.0
+  build: .
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+  pids_limit: 100
+  environment: &env
+    READ_ONLY: "${READ_ONLY:-true}"
+    PREMIUM_POSTGRES: "1"
+    SECRETS_DIR: /run/premium
+    DEVICE_SECRETS: /run/devices
+    BACKUP_DIR: /run/backups
+  logging:
+    options: {max-size: "5m", max-file: "3"}
+services:
+  prepare:
+    <<: *app
+    restart: "no"
+    network_mode: none
+    user: "0:0"
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    command: ["python", "-m", "premium.bootstrap"]
+    volumes:
+      - bootstrap:/run/bootstrap
+      - app-auth:/run/premium
+      - backup-auth:/run/backup-auth
+      - mcp-auth:/run/mcp-auth
+      - devices:/run/devices
+      - backups:/run/backups
+  db:
+    image: postgres:17.12-trixie
+    restart: unless-stopped
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+    environment:
+      POSTGRES_DB: premium
+      POSTGRES_PASSWORD_FILE: /run/bootstrap/postgres_admin
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    networks: [database]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - bootstrap:/run/bootstrap:ro
+      - ./deploy/init-db.sql:/docker-entrypoint-initdb.d/10-premium.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -U postgres -d premium"]
+      interval: 10s
+      retries: 10
+      timeout: 5s
+    logging:
+      options: {max-size: "5m", max-file: "3"}
+  panel:
+    <<: *app
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db: {condition: service_healthy}
+    networks: [database, management]
+    volumes:
+      - app-auth:/run/premium:ro
+      - devices:/run/devices:ro
+      - backups:/run/backups:ro
+    ports: ["127.0.0.1:${PANEL_PORT:-8443}:8443"]
+    healthcheck:
+      test: ["CMD","python","-c","import ssl,urllib.request; urllib.request.urlopen('https://127.0.0.1:8443/health',context=ssl.create_default_context(cafile='/run/premium/localhost.crt'),timeout=5).close()"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 30s
+  backup:
+    <<: *app
+    restart: unless-stopped
+    depends_on:
+      panel: {condition: service_healthy}
+    networks: [database]
+    command: ["python", "-m", "premium", "daily"]
+    volumes:
+      - backup-auth:/run/premium:ro
+      - backups:/run/backups
+    healthcheck:
+      test: ["CMD","python","-c","from premium.backup import listings; from premium.settings import BACKUPS; from datetime import datetime; import time; item=listings(BACKUPS)[0]; assert item['verified'] and time.time()-datetime.fromisoformat(item['at']).timestamp()<93600"]
+      interval: 15m
+      timeout: 30s
+      retries: 2
+      start_period: 30m
+  provision-secrets:
+    <<: *app
+    profiles: [admin]
+    networks: [database]
+    entrypoint: ["python","-m","premium.enroll"]
+    command: []
+    volumes:
+      - mcp-auth:/run/premium
+      - devices:/run/devices
+  mcp:
+    <<: *app
+    profiles: [mcp]
+    networks: [database]
+    stdin_open: true
+    command: ["python","-m","premium.mcp"]
+    volumes: [mcp-auth:/run/premium:ro]
+networks:
+  database: {internal: true}
+  management: {}
+volumes:
+  bootstrap: {}
+  pgdata: {}
+  app-auth: {}
+  backup-auth: {}
+  mcp-auth: {}
+  devices: {}
+  backups: {}

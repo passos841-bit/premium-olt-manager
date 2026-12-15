@@ -1,0 +1,22 @@
+# Histórico
+
+## 0.1.0 • 15/12/2026 • laboratório
+
+- Preparação local, referências históricas e 14 skills técnicas com validação de estrutura.
+- Camada de serviço, API FastAPI, sessões, papéis, auditoria, migrações SQL e adaptadores SQLite e PostgreSQL.
+- Driver C300 de leitura, fila por equipamento, integração com simulador e coleta de detalhes por rodízio.
+- Painel com 18 telas, temas, pesquisa, exportação, gráficos e prévia de autorização.
+- Três templates versionados, validação dos blocos e reserva local temporária.
+- MCP por stdio, 16 ferramentas de operador, testes de interface e cópias verificáveis.
+- Correções de consistência da auditoria, classificação de falhas, proteção das cópias válidas e remoção de duplicatas dos totais após reconciliação.
+- Docker Compose e procedimentos de recuperação preparados. Validação de produção em aberto.
+
+## 0.1.1 • 15/12/2026
+
+- Corrigidas versões inexistentes em requirements.txt: fastapi 0.162.5 e uvicorn 0.54.0.
+- Adaptador FastAPI validado com dependências reais em ambiente isolado.
+- Docker 29.10.2 e Compose v5.8.1 instalados; pilha db, panel e backup em 127.0.0.1:8443.
+- tests/browser.cjs usa Chrome do sistema e dispensa o sandbox somente como root.
+- enroll: mensagem de recusa mostra o tipo da exceção.
+
+- 15/12/2026: vínculo AMARO validado por metadados; MCP premium-olt-mcp registrado em .mcp.json com conta viewer; coleta real aguardando criação do admin.

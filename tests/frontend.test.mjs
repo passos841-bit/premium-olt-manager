@@ -155,4 +155,18 @@ test('gráficos de disponibilidade e potência ignoram valores ausentes', () => 
   assert.match(lineChart(historical).markup,/dBm/)
   assert.match(lineChart([{kind:'optical',onu_rx:null}]).markup,/Nenhuma medição/)
   assert.match(lineChart([{kind:'availability',online:0,total:0}],false).markup,/Nenhuma medição/)
+  const outage = [100,null,98].map((online,i)=>({
+    at:'2026-01-01T00:0'+i+':00Z', kind:'availability', online, total:100
+  }))
+  const graph = lineChart(outage,false).markup
+  assert.equal(graph.match(/<polyline/g).length,2)
+  assert.match(graph,/Coletas sem medição válida · 1/)
+})
+
+test('registros retidos após ausência não duplicam ocupação nem totais',()=>{
+  const input=structuredClone(snapshot)
+  input.onus.push({...input.onus[0],present:false,stale:true})
+  const data=prepare(input)
+  assert.equal(data.onus.length,2)
+  assert.equal(data.ports[0].count,2)
 })

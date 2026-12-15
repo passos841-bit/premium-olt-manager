@@ -4,6 +4,7 @@ import getpass
 import json
 import os
 import sys
+import warnings
 from pathlib import Path
 
 from . import backup, settings
@@ -14,7 +15,12 @@ from .service import Service
 def prompt(label):
     if not sys.stdin.isatty():
         raise PermissionError("Use um terminal privado.")
-    value = getpass.getpass(label)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            value = getpass.getpass(label)
+        except getpass.GetPassWarning:
+            raise PermissionError("É necessário um terminal sem eco.") from None
     if not value or not value.isprintable() or len(value) > 256:
         raise ValueError("Valor inválido.")
     return value
@@ -30,7 +36,7 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog="python -m premium")
     sub = parser.add_subparsers(dest="action", required=True)
-    for action in ("init", "backup", "daily", "status"):
+    for action in ("init", "backup", "daily", "status", "compare"):
         sub.add_parser(action)
     sub.add_parser("admin").add_argument("username")
     sub.add_parser("verify").add_argument("folder", type=Path)
@@ -52,6 +58,12 @@ def main():
     if args.action == "init":
         svc.initialize()
         print("Estrutura inicializada. Somente leitura.")
+    elif args.action == "compare":
+        from .reconcile import report
+        try:
+            print(json.dumps(report(svc), ensure_ascii=False, indent=2))
+        except ValueError as exc:
+            sys.exit(str(exc))
     elif args.action == "status":
         for olt in svc.inventory.olts():
             snap = svc.inventory.snapshot(olt["id"])
@@ -59,8 +71,10 @@ def main():
                                   last_sync=olt["last_sync"], last_known=len(snap["onus"]))))
     elif args.action == "admin":
         value = prompt("Senha local (14 a 128 caracteres): ")
+        if not 14 <= len(value) <= 128:
+            sys.exit("Senha recusada: use de 14 a 128 caracteres. Nada foi gravado.")
         if value != prompt("Confirme a senha: "):
-            raise ValueError("Senhas divergentes.")
+            sys.exit("Senhas divergentes. Nada foi gravado.")
         svc.auth.create(args.username, value, "admin", actor="cli")
         print("Conta administrativa criada.")
     elif args.action == "backup":
@@ -70,5 +84,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, DatabaseError):
-        sys.exit("Operação não concluída. Confira parâmetros, banco, destino e permissões.")
+    except (OSError, ValueError, DatabaseError) as error:
+        # Only the class name is shown; messages could carry sensitive values.
+        sys.exit("Operação não concluída (" + type(error).__name__ + "). "
+                 "Confira parâmetros, terminal, banco, destino e permissões.")

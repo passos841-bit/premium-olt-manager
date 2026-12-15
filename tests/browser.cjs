@@ -7,7 +7,7 @@ const { strict: assert } = require('node:assert')
 const delay = require('node:timers/promises').setTimeout
 
 async function test() {
-  const browser = await chromium.launch({headless:true})
+  const browser = await chromium.launch({headless:true,channel:'chrome',chromiumSandbox:process.getuid&&process.getuid()!==0})
   const child = spawn('python3',['-m','tests.serve_browser'],{stdio:['pipe','pipe','inherit']})
   const password = randomBytes(24).toString('base64url')
   child.stdin.end(password+'\n')

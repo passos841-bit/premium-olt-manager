@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "premium-olt-mcp": {
+      "command": "/root/premium-olt-manager/scripts/premium-olt-mcp",
+      "args": []
+    }
+  }
+}

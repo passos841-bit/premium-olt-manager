@@ -31,3 +31,73 @@ Três variantes versionadas, validação e reconstrução da prévia com parsers
 ## Fase 6 • premium-olt-mcp
 
 Implementados transporte stdio em premium/mcp.py e launcher local scripts/premium-olt-mcp. Três testes de integração em tests/test_mcp.py passaram. Verificadas as 16 ferramentas de operador, 15 de leitor, rejeição de nomes e argumentos extras, handshake e ausência de SSH e reserva pelo MCP. Não foi criado acesso SQL direto por ferramenta MCP. Nenhum registro em serviço externo.
+
+## Fase 7 • Retomada pelo Claude • 15/12/2026
+
+Revisão: 65 testes Python (1 de PostgreSQL ignorado) e 9 de 9 testes frontend aprovados. 14 skills presentes em .claude/skills e skills-local. VPN conferida em leitura: wg-amaro 10.99.0.1/30 ativa, ping a 192.0.2.10 com 2/2 respostas e média de 1,417 ms. Nenhum login na OLT, nenhuma escrita, nenhuma alteração de rede ou serviço.
+
+Dependências verificadas no PyPI: fastapi==0.168.1 e uvicorn==0.57.0 não existiam, e o build Docker teria falhado. Corrigidos para fastapi==0.162.5 e uvicorn==0.54.0, as últimas publicadas. psycopg 3.3.10, pexpect 4.9.0, ptyprocess 0.7.0 e PyYAML 6.0.3 conferem. Instalação isolada em diretório temporário, sem tocar o Python do sistema: pip install sem erro e 65 testes aprovados com as dependências reais. Smoke test do adaptador FastAPI com TestClient em SQLite temporário e simulador: /health 200, cabeçalhos CSP presentes, index 200, Host inválido rejeitado com 400.
+
+Não verificado: tag python:3.13.18-slim-trixie e pacote postgresql-client-17 (exigem Docker/rede de imagens); python3-venv ausente no host; Chrome/Chromium ausente (testes visuais pendentes).
+
+Pendente de aprovação do responsável (infraestrutura): instalar Docker Engine e Compose pelo repositório oficial Ubuntu da Docker; instalar python3-venv; instalar Chromium para o Playwright. Em seguida: PostgreSQL via compose, testes visuais, HTTPS em 127.0.0.1:8443, cadastro seguro de credenciais da OLT com entrada sem eco e importação somente leitura.
+
+Comando de retomada: `cd /root/premium-olt-manager && python3 -m unittest discover -v && node tests/frontend.test.mjs`
+
+## Fase 8 • Instalação aprovada • 15/12/2026
+
+Aprovado pelo responsável: Docker, Compose, python3-venv e Chromium. Antes: backup de iptables, ip6tables e sysctl em .state/pre-docker/ (ip_forward=0, todas as políticas ACCEPT, nada encaminhado). Instalados Docker Engine 29.10.2 e Compose v5.8.1 pelo repositório oficial (jammy), python3-venv e Google Chrome 159.0.8154.58 em /opt/google/chrome/chrome via Playwright.
+
+Efeitos colaterais do Docker: FORWARD passou a DROP com cadeias DOCKER-USER e DOCKER-FORWARD, e ip_forward=1. Reversão: restaurar .state/pre-docker/iptables.rules e sysctl. Verificado depois: wg-amaro com handshake, ping à OLT 0% de perda (média 1,85 ms), portas 55291, 8484 e 5454 ativas. A porta 55291 também continua escutando. Nenhuma alteração na OLT, MikroTik ou firewall manual.
+
+Próximo: validar compose.yaml (`docker compose config`), build da imagem, PostgreSQL interno, testes visuais.
+
+## Fase 9 • Pilha em loopback e testes visuais • 15/12/2026
+
+`docker compose build` concluiu (fastapi 0.162.5, uvicorn 0.54.0, pip check ok). UID do postgres 999 conferido. `docker compose up -d db panel backup` subiu: prepare saiu com 0, db, panel e backup saudáveis. Painel publicado só em 127.0.0.1:8443 (`/health` 200 por HTTPS), db apenas em rede interna. Certificado auto-assinado válido até 15/12/2027, SHA-256 CB:0B:7A:EE:D2:5A:E1:00:9D:41:70:10:E5:59:94:5B:27:C8:9B:B7:4A:C7:D5:31:5B:BC:DC:4B:5A:DC:BE:9E (conferir por canal independente). `premium status`: AMARO enabled=false, sem coleta.
+
+Rede: do contêiner panel um connect TCP na porta 22 de 192.0.2.10 retornou 0 (apenas conexão, sem autenticação). Handshake wg-amaro recente, ping 1,35 ms, portas 55291, 8484, 5454, 80 e 443 intactas.
+
+Navegador: o MCP Playwright não abre o Chrome como root sem sandbox, e a configuração do MCP não foi alterada. tests/browser.cjs agora usa channel chrome e desliga o sandbox só quando root. `node tests/browser.cjs` validou 18 páginas, simulação e navegação móvel contra o servidor de laboratório (screenshots em artifacts/). Não é teste do painel real com dados.
+
+Pendente (exige o responsável): criar o admin (`docker compose exec panel python -m premium admin administrador`, senha em TTY sem eco), cadastrar credenciais da OLT com `scripts/enroll-amaro`, habilitar coleta somente leitura, importar e comparar as 279 ONUs, testar backup/restauração no PostgreSQL, registrar o MCP.
+
+## Fase 10 • Falha no vínculo da OLT • 15/12/2026
+
+`scripts/enroll-amaro` recusou o vínculo ("Vínculo recusado"). Diagnóstico sem senhas: known_hosts do host com 1 linha ssh-rsa e fingerprint igual ao pin; no container, banco, lookup, pin, `ssh-keygen -F`, permissões do volume devices (0700, UID 10001) e criação de diretório temporário funcionam. Volume devices segue vazio, AMARO enabled=false. Causa provável: `premium.__main__.prompt` exige stdin com TTY e o `except` de premium/enroll.py converte qualquer erro na mensagem genérica; execução pelo prefixo `!` do Claude Code não fornece TTY. Rodar em sessão SSH interativa da VPS (ssh -p 55291 …) e repetir. Mudança sugerida e não aplicada: mostrar o tipo da exceção na mensagem.
+
+Atualização da Fase 10: premium/enroll.py passa a exibir só o nome da classe da exceção (nunca a mensagem). Imagem reconstruída; os contêineres panel, db e backup em execução não foram recriados e seguem na imagem anterior até a próxima subida. Sem TTY o vínculo retornou "Vínculo recusado (PermissionError)", o que confirma a causa: falta de terminal interativo. 65 testes aprovados.
+
+## Fase 11 • Vínculo validado, MCP registrado • 15/12/2026
+
+Vínculo da AMARO validado só por metadados: volume devices/amaro com known_hosts, identity.json, login e enable, todos 0600, UID 10001, dir 0700; auditoria `device.enrolled` (actor cli). Conteúdo dos segredos não lido. READ_ONLY=true mantido. AMARO segue enabled=false, sem coleta, last_known=0.
+
+Bloqueio: não existe conta em `accounts` (admin nunca criado). Habilitar a coleta passa por `Service.save` com papel admin e exige login no painel; a senha precisa de TTY sem eco, que a sessão do Claude não oferece. Nenhuma conexão à OLT foi feita nesta fase.
+
+MCP: criado token de leitor `claude-mcp` (role viewer) em mcp-auth via `provision-secrets mcp`. `.mcp.json` na raiz registra premium-olt-mcp (scripts/premium-olt-mcp, stdio). Handshake e tools/list conferidos: 15 ferramentas de leitura, nenhuma de escrita. Regressão: 65 testes Python (1 ignorado) e testes frontend aprovados.
+
+Retomada (em sessão SSH interativa da VPS, não pelo prefixo `!`):
+1. `cd /root/premium-olt-manager && docker compose up -d panel` (recria com a imagem nova)
+2. `docker compose exec panel python -m premium admin administrador`
+3. Entrar em https://127.0.0.1:8443 (túnel SSH), Equipamentos > AMARO > habilitar coleta, solicitar sincronização.
+4. `docker compose exec panel python -m premium status` e `compare` contra as 279 ONUs históricas.
+
+## Fase 12 • Falha ao criar o admin • 15/12/2026
+
+Investigação sem credenciais: `auth._hash` (scrypt 128 MiB) funciona no contêiner, e o INSERT em `accounts` com auditoria funciona no Postgres (sonda com rollback, nada gravado). A falha está na CLI: `premium/__main__.py` convertia PermissionError (sem TTY), ValueError (senha < 14 caracteres ou divergente) e DatabaseError na mesma mensagem genérica. Causa mais provável: senha com menos de 14 caracteres, só rejeitada depois da confirmação. Correções: validação imediata de 14 a 128 caracteres, mensagem de divergência e nome da classe da exceção. tests/test_cli_admin.py cobre os dois casos. 67 testes aprovados (1 ignorado). Imagem reconstruída, panel e backup recriados, 7 volumes preservados, db intocado, /health ready e read_only. AMARO segue enabled=false; accounts só tem claude-mcp.
+
+Retomada: `docker compose exec panel python -m premium admin administrador` em TTY (senha de 14 a 128 caracteres).
+
+## Fase 13 • Coleta da AMARO corrigida e ONUs importadas • 15/12/2026
+
+Sintoma: Sincronizar mostrava "Coleta interrompida. Verifique autenticação, chave e prompt da CLI." (mensagem genérica de premium/sync.py). Diagnóstico de dentro do contêiner, sem expor segredos: chave RSA, fingerprint, aes128-cbc e ssh-rsa estavam corretos; credenciais, permissões do volume e enable também (login e enable chegaram a ZXAN#). Houve quatro causas reais, nenhuma de credencial:
+1. KEX: o OpenSSH 10 negociava diffie-hellman-group16-sha512 (DH 4096 bits). A CPU da C300 leva ~16 s, contra ~3 s no group14-sha256, e o driver desistia em 12 s antes do prompt de senha. Correção em premium/zte/driver.py: `-oKexAlgorithms=diffie-hellman-group14-sha256` apenas para legacy (sem SHA-1 nem group1) e espera do handshake de max(20, 2×timeout).
+2. Parser de `show gpon profile tcont`: o firmware V4.8 traz 6 colunas (PRIORITY e WEIGHT N/A). Agora usa as 4 conhecidas.
+3. `show gpon onu baseinfo`: a coluna Type tem 12 caracteres e modelos como HGU-MITRA/ASKY quebram em duas linhas (continuação pode vir na coluna 0 ou após linha em branco). Linhas de continuação são reunidas.
+4. Paginador: quando a última página termina no `--More--`, a OLT apaga com `␣\b…` e imprime ZXAN# na mesma linha; o prompt não era reconhecido (timeout na porta 1/8/5). Os apagamentos são normalizados.
+
+Validação: coleta real somente de leitura (comandos da lista permitida), 279 ONUs, 16 portas, 7 placas, 17 VLANs, 0 pendentes; status online; `premium compare`: 279 históricas = 279 observadas, 0 diferenças de PON ou modelo, estados working 234, LOS 18, DyingGasp 27, portas 11 a 15 disabled. READ_ONLY=true mantido. Volumes preservados (só panel e backup recriados), db intocado. Nenhuma alteração na OLT, MikroTik ou VPN. Testes de regressão acrescentados em tests/test_zte_driver.py e tests/test_zte_parsers.py.
+
+Observação: tentativas de login reais nesta fase foram poucas e sequenciais (sem falha de autenticação). A coleta automática continua respeitando o intervalo de 900 s.
+
+Retomada: `cd /root/premium-olt-manager && python3 -m unittest discover -v && node tests/frontend.test.mjs && docker compose exec panel python -m premium status`

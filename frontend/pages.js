@@ -108,7 +108,7 @@ export function prepare(snapshot, selected='') {
   data.olts = snapshot.olts.filter(o => !selected || o.id===selected)
   const byId = new Map(data.olts.map(o=>[o.id,o]))
   for (const key of ['cards','ports','models','profiles','vlans','onus','pending','history','alarms']) {
-    data[key] = snapshot[key].filter(row => byId.has(row.olt_id))
+    data[key] = snapshot[key].filter(row => byId.has(row.olt_id) && row.present!==false)
       .map(row=>({...row,olt:byId.get(row.olt_id).name}))
   }
   for (const key of ['backups','templates','users','audit']) data[key] = snapshot[key] || []

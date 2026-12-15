@@ -1,0 +1,17 @@
+**
+!premium/
+!premium/**/*.py
+!premium/migrations/
+!premium/migrations/*.sql
+!premium/zte/
+!premium/*.py
+!premium/zte/*.py
+!frontend/
+!frontend/*.js
+!frontend/*.css
+!frontend/*.html
+!frontend/*.svg
+!requirements.txt
+!templates.json
+!deploy/
+!deploy/init-db.sql

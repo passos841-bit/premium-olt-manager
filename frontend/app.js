@@ -1,5 +1,5 @@
 import { $, html, render, date, brand, icon, iconButton, themeButton, option, empty } from './ui.js'
-import { dashboard } from './charts.js'
+import { dashboard, lineChart } from './charts.js'
 import { prepare, titles, groups, roles, admin, needsAdmin, baseQuery, listing, results, matching, csvContent, onuDetails, onuTimeline } from './pages.js'
 import { login, newUser, disableUser, oltForm, oltBody, pendingKey, provision, planForm, planBody, suggest, preview } from './forms.js'
 
@@ -39,7 +39,7 @@ function modal(title, body) {
   dialog.showModal()
   dialog.scrollTop = 0
 }
-dialog.addEventListener('close',()=>dialog.replaceChildren())
+dialog.addEventListener('close',()=>{ if (!dialog.open) dialog.replaceChildren() })
 
 function signIn(message) {
   dialog.close()
@@ -65,12 +65,13 @@ async function api(endpoint, body) {
   let response
   try {
     response = await fetch('/api/'+endpoint, {
-      method:body?'POST':'GET', cache:'no-store', credentials:'same-origin',
+      method:body?'POST':'GET', cache:'no-store', credentials:'same-origin', redirect:'error',
       headers, body:body ? JSON.stringify(body) : undefined, signal:AbortSignal.timeout(20000)
     })
   } catch {
     throw new Error('Falha de comunicação com o servidor. Confirme o estado antes de repetir a operação.')
   }
+  if (response.status===401 && endpoint==='me') return null
   if (response.status===401 && account && state.user===account) signIn('Sessão expirada. Entre novamente.')
   const result = response.status===204 ? {} : await response.json().catch(()=>null)
   if (!response.ok || !result) throw new Error(typeof result?.detail==='string' ? result.detail : 'Não foi possível concluir a operação.')
@@ -128,7 +129,7 @@ function heading() {
   ${failed ? html`<div class="banner failure">${icon('alert')}Sem comunicação com o servidor. Os dados exibidos podem estar desatualizados.</div>` : null}
   ${showStatus && errors.length ? html`<div class="banner">${icon('alert')}
     <span>${data.olts.length===1 ? data.olts[0].name : errors.length+' OLT(s)'} ·
-    ${!dates.length ? 'Sem coleta válida. Indicadores indisponíveis.' : 'Coleta indisponível ou desatualizada. Exibindo os últimos dados conhecidos.'}</span>
+    ${!dates.length ? (errors.every(o=>!o.enabled) ? 'Coleta desativada. Indicadores indisponíveis.' : 'Sem coleta válida. Indicadores indisponíveis.') : 'Coleta indisponível ou desatualizada. Exibindo os últimos dados conhecidos.'}</span>
     ${page!=='olts' ? html`<a href="#olts">Ver OLTs ${icon('right',14)}</a>` : null}
   </div>` : null}`
 }
@@ -148,6 +149,9 @@ function paint() {
   const navTop = $('nav')?.scrollTop || 0
   const navFocus = $('nav :focus')?.getAttribute('href')
   const tableLeft = $('.table-scroll')?.scrollLeft || 0
+  const tableTop = $('.table-scroll')?.scrollTop || 0
+  const search = document.activeElement?.id==='search' ? $('#search') : null
+  const cursor = search ? [search.selectionStart,search.selectionEnd] : null
   const body = !data ? empty(state.failed?'Dados indisponíveis. Tente atualizar.':'Carregando…') :
     page==='dashboard'?dashboard(data,state.chart) :
     page==='provision'?provision(data,user,state.pending) :
@@ -160,7 +164,15 @@ function paint() {
   shellClass()
   $('nav').scrollTop = navTop
   if (navFocus) Array.from(document.querySelectorAll('nav a')).find(a=>a.getAttribute('href')===navFocus)?.focus({preventScroll:true})
-  if ($('.table-scroll')) $('.table-scroll').scrollLeft = tableLeft
+  if ($('.table-scroll')) {
+    $('.table-scroll').scrollLeft = tableLeft
+    $('.table-scroll').scrollTop = tableTop
+  }
+  if (cursor && $('#search')) {
+    $('#search').focus({preventScroll:true})
+    $('#search').setSelectionRange(...cursor)
+  }
+  if ($('#optical-onu') && state.chart.onu) loadOpticalSeries()
   if ($('#pending')?.value) loadIds()
 }
 async function update(manual=false) {
@@ -175,7 +187,7 @@ async function update(manual=false) {
     if (version!==state.version) return
     if (state.olt && !snapshot.olts.some(o=>o.id===state.olt)) state.olt=''
     const data = prepare(snapshot,state.olt)
-    if (!manual && state.data && (dialog.open || document.activeElement?.matches('input,select,button:focus-visible') || state.open || page==='provision')) return
+    if (!manual && state.data && (dialog.open || document.activeElement?.matches('select,button:focus-visible') || state.open || page==='provision')) return
     state.snapshot=snapshot
     state.data=data
     state.failed=false
@@ -246,6 +258,19 @@ async function detail(row) {
     if (node.isConnected) render(node,onuTimeline(series))
   } catch(e) { node.textContent=e.message }
 }
+async function loadOpticalSeries() {
+  const key = state.chart.onu
+  const row = state.data.onus.find(onu=>onu.key===key)
+  const node = $('#optical-series')
+  if (!row || !node) return
+  const params = new URLSearchParams({olt_id:row.olt_id,serial:row.serial})
+  try {
+    const history = await api('history?'+params)
+    if (node.isConnected && key===state.chart.onu) render(node,lineChart(history))
+  } catch(e) {
+    if (node.isConnected && key===state.chart.onu) render(node,empty(e.message,'alert'))
+  }
+}
 function exportRows(rows) {
   if (!rows.length) return toast('Sem dados para exportação.')
   const url=URL.createObjectURL(new Blob([csvContent(state.page,rows)],{type:'text/csv;charset=utf-8'}))
@@ -286,7 +311,10 @@ async function perform(button) {
       break
     }
     case 'logout': await api('logout',{}); signIn(); break
-    case 'refresh': await update(true); break
+    case 'refresh':
+      if ($('#simulate-form') && !window.confirm('Atualizar os dados e descartar o formulário de simulação?')) break
+      await update(true)
+      break
     case 'close': dialog.close(); break
     case 'prev': query.page=Math.max(1,query.page-1); redrawTable(); break
     case 'next': query.page++; redrawTable(); break
@@ -350,7 +378,11 @@ document.addEventListener('change',({target})=>{
   switch(target.id) {
     case 'scope': selectOlt(target.value); route(state.page); break
     case 'availability-olt': state.chart.olt=target.value; paint(); break
-    case 'optical-onu': state.chart.onu=target.value; paint(); break
+    case 'optical-onu':
+      state.chart.onu=target.value
+      $('#optical-series').textContent='Carregando histórico…'
+      loadOpticalSeries()
+      break
     case 'page-size': state.query.size=Number(target.value); state.query.page=1; redrawTable(); break
     case 'pending': state.pending=target.value; loadIds(); break
   }
@@ -402,4 +434,8 @@ setInterval(()=>{
   } else if (!document.hidden && !dialog.open && !state.open && state.page!=='provision') update()
 },30000)
 
-api('me').then(account=>{state.user=account; route(location.hash.slice(1))}).catch(()=>signIn())
+api('me').then(account=>{
+  if (!account) return signIn()
+  state.user=account
+  route(location.hash.slice(1))
+}).catch(error=>signIn(error.message))

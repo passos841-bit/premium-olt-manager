@@ -61,7 +61,7 @@ def secret(path):
     return value
 
 
-def credentials(olt, root=SECRETS):
+def credentials(olt, root=Path(os.getenv("DEVICE_SECRETS", SECRETS))):
     # Manual provisioning ties a secret to exactly one device, even if an
     # administrator changes inventory parameters through the panel.
     if not SLUG.fullmatch(olt["id"]):

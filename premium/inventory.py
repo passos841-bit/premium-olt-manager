@@ -280,6 +280,7 @@ class Inventory:
                               olt_id):
                 sample = json.loads(row["sample"])
                 sample["stale"] = stale or not row["seen"]
+                sample["present"] = bool(row["seen"])
                 if sample["stale"]:
                     sample["state"] = "unknown"
                     sample["optical_stale"] = True
