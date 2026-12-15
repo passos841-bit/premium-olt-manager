@@ -25,6 +25,13 @@ def main():
         svc = Service(Database(":memory:"), simulated=True)
         svc.initialize()
         svc.inventory.merge("amaro", dict(data, partial=False), cursor=0, optical=True)
+        # merge() trata o detalhe óptico como leitura nova, e ele pode ser mais antigo que o Rx em
+        # lote. A cópia precisa manter as amostras exatamente como estão no painel real.
+        with svc.db.transaction(write=True) as tx:
+            for onu in data["onus"]:
+                sample = {k: v for k, v in onu.items() if k not in ("stale", "present", "signal_class")}
+                tx.execute("UPDATE onus SET sample=? WHERE olt_id=? AND serial=?",
+                           json.dumps(sample), "amaro", onu["serial"])
         svc.auth.create("browser", sys.stdin.readline().strip(), "admin")
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]

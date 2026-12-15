@@ -151,3 +151,19 @@ Implementado e em produção. READ_ONLY=true. Nenhuma escrita na OLT, MikroTik, 
 ```sh
 cd /root/premium-olt-manager && docker compose ps && docker compose exec -T panel python -m premium storage && python3 -m unittest discover -v && node tests/frontend.test.mjs
 ```
+
+## Fase 16 • Conferência após nova queda de conexão • 15/12/2026
+
+A Fase 15 estava concluída e salva (`309cdf9`). Nada foi refeito nem reimplantado. READ_ONLY=true, volumes preservados, nenhuma escrita na OLT, MikroTik ou VPN.
+
+**Estado.** db, panel e backup healthy. OLT online, sem erro. Ciclos de estado (43 comandos, ~27 s) e ópticos (95 a 96 comandos, ~115 s) com sucesso. Manutenção horária rodou às 22:10 e 23:10 UTC.
+
+**Integridade.** Backup `backup-20261215T221041972441Z` verificado (o restore-drill dele já havia passado na Fase 15). Comparação registro a registro com o banco atual: history, audit, onus, accounts, rx_samples, rx_hourly e rx_events sem nenhum registro faltando. Sem amostra duplicada ou órfã, horas fechadas iguais ao bruto (n, mín., máx., média). `premium validate`: 279/279, aprovado.
+
+**Testes.** 113 Python (15 de PostgreSQL ignorados, aprovados na Fase 15 e sem mudança no código Python desde então), 12 do frontend, browser.cjs (18 telas) e browser_real.cjs com cópia temporária destruída depois.
+
+**Correção no teste.** browser_real.cjs falhou uma vez (26 críticos contra 25). Causa no servidor de teste: reimportar o snapshot fazia o detalhe óptico antigo (-27,21 dBm) sobrepor o Rx em lote mais novo (-26,99 dBm). `tests/serve_real_copy.py` passou a copiar as amostras sem reinterpretar. O painel em produção estava correto. Nenhuma mudança no produto.
+
+**Pendências.** Crescimento por dia e mês (`premium storage`, a partir do segundo dia de registros). Primeira consolidação diária após a virada do dia UTC. Primeira limpeza do bruto em 7 dias. Conferir os 14 nomes repetidos.
+
+**Retomada.** O mesmo comando da Fase 15.

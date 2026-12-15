@@ -37,3 +37,4 @@
 - Gráficos por ONU de 24 h, 7 d, 30 d, 90 d e 1 ano, separando falta de leitura de LOS.
 - API `rx` e `storage`, comandos `maintain` e `storage`, ferramenta MCP `get_onu_rx_history`.
 - Testes de retenção em SQLite e PostgreSQL isolado. restore-drill passa a contar o histórico de Rx. Ver RETENCAO.md.
+- Teste com cópia real: o servidor de teste preserva as amostras do snapshot, sem sobrepor o Rx em lote com um detalhe mais antigo.
