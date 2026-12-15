@@ -29,7 +29,7 @@ def application(service):
     async def protection(request, call_next):
         response = await call_next(request)
         response.headers.update({
-            "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "Content-Security-Policy": "default-src 'self'; style-src 'self'; "
                                        "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "Cache-Control": "no-store",
             "X-Frame-Options": "DENY",

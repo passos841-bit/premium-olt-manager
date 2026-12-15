@@ -1,0 +1,405 @@
+import { $, html, render, date, brand, icon, iconButton, themeButton, option, empty } from './ui.js'
+import { dashboard } from './charts.js'
+import { prepare, titles, groups, roles, admin, needsAdmin, baseQuery, listing, results, matching, csvContent, onuDetails, onuTimeline } from './pages.js'
+import { login, newUser, disableUser, oltForm, oltBody, pendingKey, provision, planForm, planBody, suggest, preview } from './forms.js'
+
+const root = $('#app'), dialog = $('#dialog')
+const state = {
+  user:null, data:null, snapshot:null, page:'dashboard', olt:'', query:baseQuery(),
+  pending:'', chart:{}, failed:false, version:0, open:false, compact:false
+}
+const mobile = matchMedia('(max-width: 960px)')
+let lastInput = Date.now()
+let toastTimer
+
+function pref(key, value) {
+  try {
+    if (value!==undefined) localStorage.setItem('pom-'+key,value)
+    return localStorage.getItem('pom-'+key)
+  } catch { return null }
+}
+state.compact = pref('compact')==='1'
+document.documentElement.dataset.theme = pref('theme')==='light'?'light':'dark'
+
+function toast(message) {
+  clearTimeout(toastTimer)
+  const node = $('#notification')
+  node.hidden = false
+  node.textContent = message
+  toastTimer = setTimeout(()=>{node.hidden=true},5500)
+}
+function showError(form, message) {
+  const target = form?.querySelector('.error')
+  if (!target) return toast(message)
+  target.hidden = false
+  target.textContent = message
+}
+function modal(title, body) {
+  render(dialog, html`<header><h2 id="dialog-title">${title}</h2>${iconButton('close','Fechar')}</header><section>${body}</section>`)
+  dialog.showModal()
+  dialog.scrollTop = 0
+}
+dialog.addEventListener('close',()=>dialog.replaceChildren())
+
+function signIn(message) {
+  dialog.close()
+  state.version++
+  state.user = state.snapshot = state.data = null
+  state.olt = state.pending = ''
+  state.query = baseQuery()
+  state.chart = {}
+  state.open = false
+  document.title = 'PREMIUM OLT MANAGER'
+  render(root,login())
+  if (message) showError($('#login-form'),message)
+}
+
+/** A sessão usa cookie HttpOnly. O token de CSRF vive somente na memória desta aba. */
+async function api(endpoint, body) {
+  const headers = {Accept:'application/json'}
+  const account = state.user
+  if (body) {
+    headers['Content-Type'] = 'application/json'
+    if (account?.csrf) headers['X-CSRF-Token'] = account.csrf
+  }
+  let response
+  try {
+    response = await fetch('/api/'+endpoint, {
+      method:body?'POST':'GET', cache:'no-store', credentials:'same-origin',
+      headers, body:body ? JSON.stringify(body) : undefined, signal:AbortSignal.timeout(20000)
+    })
+  } catch {
+    throw new Error('Falha de comunicação com o servidor. Confirme o estado antes de repetir a operação.')
+  }
+  if (response.status===401 && account && state.user===account) signIn('Sessão expirada. Entre novamente.')
+  const result = response.status===204 ? {} : await response.json().catch(()=>null)
+  if (!response.ok || !result) throw new Error(typeof result?.detail==='string' ? result.detail : 'Não foi possível concluir a operação.')
+  return result
+}
+
+function nav() {
+  const { user, page, data } = state
+  return html`<aside id="sidebar">
+    <div class="brand-line">${brand}${iconButton('panel','Fechar menu','close')}</div>
+    <nav aria-label="Principal">${Object.entries(groups).map(([name,items])=>html`<div class="nav-group">
+      <h3>${name}</h3>
+      ${items.filter(key=>admin(user) || !needsAdmin(key)).map(key=>html`<a
+        href="#${key}" aria-label="${titles[key]}" title="${titles[key]}"
+        ${page===key ? html`aria-current="page"` : null}>${icon(key)}<span>${titles[key]}</span>
+        ${key==='pending' && data?.pending.length ? html`<small>${data.pending.length}</small>` : null}</a>`)}
+      </div>`)}
+    </nav>
+    <div class="account"><div class="avatar">${user.username.slice(0,2).toUpperCase()}</div>
+      <span>${user.username}<small>${roles[user.role]}</small></span>
+      ${iconButton('logout','Sair')}
+    </div>
+  </aside>`
+}
+function header() {
+  const { page, data, snapshot, olt } = state
+  const count = data?.alarms.filter(a=>!a.resolved_at).length
+  return html`<header class="top">
+    <button type="button" class="square" data-action="panel" aria-controls="sidebar" aria-expanded="${mobile.matches?state.open:!state.compact}" aria-label="Alternar menu">${icon('panel',20)}</button>
+    <div class="scope">${icon('olt',17)}<select id="scope" aria-label="Selecionar OLT" ${['users','audit','backups','templates'].includes(page)?'disabled':''}>
+      ${option('','Todas as OLTs',olt)}${snapshot?.olts.map(o=>option(o.id,o.name,olt))}
+    </select></div>
+    <span class="push readonly">${icon('lock',15)}Somente leitura</span>
+    <span class="right-icons">
+      ${iconButton('refresh','Atualizar painel')}
+      ${themeButton()}
+      <a href="#alarms" class="square" aria-label="Alarmes ativos (${count || 0})" title="Alarmes">${icon('alarms')}${count?html`<i></i>`:null}</a>
+    </span>
+  </header>`
+}
+function heading() {
+  const { page, user, data, snapshot, failed } = state
+  const dates = data?.olts.map(o=>o.last_sync).filter(Boolean).sort() || []
+  const errors = data?.olts.filter(o=>o.status!=='online') || []
+  const showStatus = data && !['audit','users','backups','templates'].includes(page)
+  const title = page==='dashboard' ? 'Visão geral' : titles[page]
+  const section = Object.keys(groups).find(k=>groups[k].includes(page))
+  return html`<div class="page-header">
+    <div><p class="eyebrow">${section} &nbsp; / &nbsp; ${page==='dashboard'?'Dashboard':'PREMIUM OLT'}</p><h1>${title}</h1></div>
+    ${page==='users' && admin(user) ? html`<button class="primary" data-action="addUser">${icon('plus')}Novo usuário</button>` :
+      page==='olts' && admin(user) ? html`<button class="primary" data-action="addOlt">${icon('plus')}Nova OLT</button>` :
+      showStatus ? html`<small class="sync">${icon('pending',15)}${dates.length ? 'Última sincronização · '+date(dates.at(-1)) : 'Sem sincronização'}</small>` : null}
+  </div>
+  ${snapshot?.simulated ? html`<div class="banner demo">${icon('audit')}Ambiente de simulação · Dados de teste</div>` : null}
+  ${failed ? html`<div class="banner failure">${icon('alert')}Sem comunicação com o servidor. Os dados exibidos podem estar desatualizados.</div>` : null}
+  ${showStatus && errors.length ? html`<div class="banner">${icon('alert')}
+    <span>${data.olts.length===1 ? data.olts[0].name : errors.length+' OLT(s)'} ·
+    ${!dates.length ? 'Sem coleta válida. Indicadores indisponíveis.' : 'Coleta indisponível ou desatualizada. Exibindo os últimos dados conhecidos.'}</span>
+    ${page!=='olts' ? html`<a href="#olts">Ver OLTs ${icon('right',14)}</a>` : null}
+  </div>` : null}`
+}
+function shellClass() {
+  const el = $('#shell')
+  if (!el) return
+  el.classList.toggle('compact',state.compact && !mobile.matches)
+  el.classList.toggle('open',state.open && mobile.matches)
+  const trigger = $('.top [data-action="panel"]')
+  trigger.setAttribute('aria-expanded', String(mobile.matches ? state.open : !state.compact))
+  $('#sidebar').inert = mobile.matches && !state.open
+  $('.central').inert = state.open && mobile.matches
+}
+function paint() {
+  if (!state.user) return
+  const { data, page, query, user } = state
+  const navTop = $('nav')?.scrollTop || 0
+  const navFocus = $('nav :focus')?.getAttribute('href')
+  const tableLeft = $('.table-scroll')?.scrollLeft || 0
+  const body = !data ? empty(state.failed?'Dados indisponíveis. Tente atualizar.':'Carregando…') :
+    page==='dashboard'?dashboard(data,state.chart) :
+    page==='provision'?provision(data,user,state.pending) :
+    listing(page,query,data[page],user)
+  document.title = titles[page]+' · PREMIUM OLT MANAGER'
+  render(root,html`<div id="shell">
+    ${nav()}<button class="shade" data-action="panel" aria-label="Fechar menu" tabindex="-1"></button>
+    <div class="central">${header()}<main>${heading()}${body}</main></div>
+  </div>`)
+  shellClass()
+  $('nav').scrollTop = navTop
+  if (navFocus) Array.from(document.querySelectorAll('nav a')).find(a=>a.getAttribute('href')===navFocus)?.focus({preventScroll:true})
+  if ($('.table-scroll')) $('.table-scroll').scrollLeft = tableLeft
+  if ($('#pending')?.value) loadIds()
+}
+async function update(manual=false) {
+  if (!state.user) return
+  const version = ++state.version
+  const page = state.page
+  const refresh = $('[data-action="refresh"]')
+  if (refresh) refresh.disabled=true
+  try {
+    const snapshot = await api('overview')
+    if (['audit','users'].includes(page)) snapshot[page] = await api(page)
+    if (version!==state.version) return
+    if (state.olt && !snapshot.olts.some(o=>o.id===state.olt)) state.olt=''
+    const data = prepare(snapshot,state.olt)
+    if (!manual && state.data && (dialog.open || document.activeElement?.matches('input,select,button:focus-visible') || state.open || page==='provision')) return
+    state.snapshot=snapshot
+    state.data=data
+    state.failed=false
+    paint()
+    if (manual) toast('Painel atualizado.')
+  } catch(e) {
+    if (version!==state.version) return
+    state.failed=true
+    paint()
+    toast(e.message)
+  } finally {
+    if (refresh && version===state.version) refresh.disabled=false
+  }
+}
+
+function route(target,query=baseQuery(),pending='') {
+  const page = Object.hasOwn(titles,target) && (!needsAdmin(target) || admin(state.user)) ? target : 'dashboard'
+  dialog.close()
+  state.version++
+  state.open=false
+  state.page=page
+  state.pending=pending
+  state.query=query
+  if (location.hash!=='#'+page) history.pushState(null,'','#'+page)
+  window.scrollTo(0,0)
+  paint()
+  if (!state.snapshot || needsAdmin(page)) update()
+}
+function selectOlt(id) {
+  state.olt=id
+  state.chart={}
+  state.data = prepare(state.snapshot,id)
+}
+function filter(key,value) {
+  const query=baseQuery()
+  query.filter[key]=value
+  route('onus',query)
+}
+function redrawTable() {
+  const {page, query, data, user}=state
+  query.page=Math.min(query.page,Math.ceil(matching(data[page],query).length/query.size)) || 1
+  const tableLeft=$('.table-scroll')?.scrollLeft || 0
+  render($('#results'),results(page,query,data[page],user))
+  if ($('.table-scroll')) $('.table-scroll').scrollLeft=tableLeft
+}
+function activePending() {
+  return state.data.pending.find(p=>pendingKey(p)===state.pending)
+}
+async function loadIds() {
+  const node=$('#plan'), row=activePending()
+  if (!row || !$('#pending').value) return node.replaceChildren()
+  const key=state.pending
+  node.textContent='Consultando IDs disponíveis…'
+  try {
+    const params=new URLSearchParams({olt_id:row.olt_id,pon:row.pon})
+    const {ids}=await api('available?'+params)
+    if (node.isConnected && key===state.pending) render(node,planForm(state.data,row,ids))
+  } catch(e) {
+    if (node.isConnected && key===state.pending) node.textContent=e.message
+  }
+}
+async function detail(row) {
+  modal(row.serial,onuDetails(row))
+  const node=$('#onu-history')
+  try {
+    const params=new URLSearchParams({olt_id:row.olt_id,serial:row.serial})
+    const series=await api('history?'+params)
+    if (node.isConnected) render(node,onuTimeline(series))
+  } catch(e) { node.textContent=e.message }
+}
+function exportRows(rows) {
+  if (!rows.length) return toast('Sem dados para exportação.')
+  const url=URL.createObjectURL(new Blob([csvContent(state.page,rows)],{type:'text/csv;charset=utf-8'}))
+  const download=document.createElement('a')
+  download.href=url
+  download.download='premium-'+state.page+'-'+new Date().toISOString().slice(0,10)+'.csv'
+  download.click()
+  setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+
+async function perform(button) {
+  const {action,index,key,field,value,olt,pon}=button.dataset
+  const {data,page,query}=state
+  const rows=data && (index!=null || action==='export') ? matching(data[page],query) : []
+  const row=rows[Number(index)]
+  switch(action) {
+    case 'theme': {
+      const rootEl=document.documentElement
+      const theme=rootEl.dataset.theme==='light'?'dark':'light'
+      rootEl.dataset.theme=theme
+      pref('theme',theme)
+      const holder=document.createElement('span')
+      render(holder,themeButton())
+      button.replaceWith(holder.firstElementChild)
+      break
+    }
+    case 'panel':
+      if (mobile.matches) state.open=!state.open
+      else { state.compact=!state.compact; pref('compact',state.compact?'1':'0') }
+      shellClass()
+      if (mobile.matches) $(state.open?'.brand-line button':'.top button').focus()
+      break
+    case 'reveal': {
+      const input=$('[name=password]')
+      input.type=input.type==='password'?'text':'password'
+      button.title=input.type==='password'?'Mostrar senha':'Ocultar senha'
+      button.setAttribute('aria-label',button.title)
+      break
+    }
+    case 'logout': await api('logout',{}); signIn(); break
+    case 'refresh': await update(true); break
+    case 'close': dialog.close(); break
+    case 'prev': query.page=Math.max(1,query.page-1); redrawTable(); break
+    case 'next': query.page++; redrawTable(); break
+    case 'sort':
+      query.reverse=query.sort===key && !query.reverse
+      query.sort=key
+      query.page=1
+      redrawTable()
+      break
+    case 'reset': state.query=baseQuery(); paint(); break
+    case 'export': exportRows(rows); break
+    case 'port': selectOlt(olt); filter('pon',pon); break
+    case 'showPort': selectOlt(row.olt_id); filter('pon',row.pon); break
+    case 'filter': filter(field,value); break
+    case 'details': await detail(row); break
+    case 'addUser': modal('Novo usuário',newUser()); break
+    case 'disable': modal('Desativar usuário',disableUser(row.username)); break
+    case 'addOlt': modal('Nova OLT',oltForm()); break
+    case 'edit': modal('Editar OLT',oltForm(row)); break
+    case 'sync':
+      await api('sync',{olt_id:row.id})
+      toast('Coleta solicitada. Acompanhe a última sincronização.')
+      await update()
+      break
+    case 'simulate': route('provision',baseQuery(),pendingKey(row)); break
+    case 'restart': route('provision'); break
+  }
+}
+
+document.addEventListener('click',async event=>{
+  const anchor=event.target.closest('a[href^="#"]')
+  if (anchor && state.user && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    event.preventDefault()
+    if (anchor.dataset.signal) filter('signal',anchor.dataset.signal)
+    else route(anchor.hash.slice(1))
+    return
+  }
+  const button=event.target.closest('button[data-action]')
+  if (!button || button.disabled) return
+  const guarded=['logout','sync'].includes(button.dataset.action)
+  if (guarded) button.disabled=true
+  try { await perform(button) } catch(e) { toast(e.message) }
+  finally { if (guarded) button.disabled=false }
+})
+document.addEventListener('input',({target})=>{
+  if (target.id==='search') {
+    state.query.text=target.value
+    state.query.page=1
+    redrawTable()
+  }
+  if (target.form?.id==='simulate-form' && target.type!=='checkbox') {
+    target.form.querySelector('input[type=checkbox]').checked=false
+  }
+})
+document.addEventListener('change',({target})=>{
+  if (target.dataset.filter) {
+    state.query.filter[target.dataset.filter]=target.value
+    state.query.page=1
+    redrawTable()
+  }
+  switch(target.id) {
+    case 'scope': selectOlt(target.value); route(state.page); break
+    case 'availability-olt': state.chart.olt=target.value; paint(); break
+    case 'optical-onu': state.chart.onu=target.value; paint(); break
+    case 'page-size': state.query.size=Number(target.value); state.query.page=1; redrawTable(); break
+    case 'pending': state.pending=target.value; loadIds(); break
+  }
+  if (target.form?.id==='simulate-form' && target.name==='model') {
+    render($('#suggestions'),html`${suggest(state.data.onus,activePending(),target.value)}`)
+  }
+})
+
+document.addEventListener('submit',async event=>{
+  event.preventDefault()
+  const form=event.target
+  const button=form.querySelector('button[type=submit]')
+  if (button.disabled) return
+  button.disabled=true
+  const fields=Object.fromEntries(new FormData(form))
+  const endpoint=form.getAttribute('id').replace('-form','')
+  try {
+    if (endpoint==='login') {
+      state.user=await api('login',fields)
+      route(location.hash.slice(1))
+    } else if (endpoint==='simulate') {
+      const result=await api('simulate',planBody(activePending(),fields))
+      if (form.isConnected) render($('#plan'),preview(result))
+    } else if (['olts','users','disable'].includes(endpoint)) {
+      await api(endpoint,endpoint==='olts' ? oltBody(form) : fields)
+      dialog.close()
+      await update(true)
+    }
+  } catch(e) {
+    showError(form,e.message)
+  } finally {
+    if (form.elements.password) form.elements.password.value=''
+    button.disabled=false
+  }
+})
+for (const event of ['keydown','pointerdown','wheel']) {
+  document.addEventListener(event,()=>{lastInput=Date.now()},{passive:true})
+}
+document.addEventListener('keydown',e=>{
+  if (e.key==='Escape' && state.open) { state.open=false; shellClass(); $('.top button').focus() }
+})
+mobile.addEventListener('change',()=>{state.open=false; shellClass()})
+window.addEventListener('hashchange',()=>{if (state.user) route(location.hash.slice(1))})
+setInterval(()=>{
+  if (!state.user) return
+  if (Date.now()-lastInput >= 30*60000) {
+    api('logout',{}).catch(()=>{})
+    signIn('Sessão encerrada por inatividade.')
+  } else if (!document.hidden && !dialog.open && !state.open && state.page!=='provision') update()
+},30000)
+
+api('me').then(account=>{state.user=account; route(location.hash.slice(1))}).catch(()=>signIn())

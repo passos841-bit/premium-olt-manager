@@ -1,0 +1,10 @@
+{
+  "name": "premium-olt-manager-ui-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/frontend.test.mjs",
+    "test:browser": "node tests/browser.cjs"
+  },
+  "devDependencies": {"playwright": "1.66.0"}
+}

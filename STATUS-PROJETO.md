@@ -19,3 +19,7 @@ Criados premium/{api,web,service,auth,db,inventory,sync,settings,backup}.py, mig
 ## Fase 3 • Integração em laboratório, aceite de campo bloqueado
 
 scripts/diagnostico reúne leituras do host. O driver foi exercitado em pseudoterminal local e com transporte simulado. A fixture percorreu 16 portas, duas HGUs de referência e uma pendência sintética, isoladas da base do painel. Pendentes validar acesso de rede e formatos no firmware, importar clientes reais, comparar totais, modelos, portas, VLANs, perfis e alarmes. O comando show version permanece fora do executor. Não houve login remoto nem alteração na AMARO. O teste de socket devolveu EPERM antes de estabelecer conexão. Só preparar credenciais localmente quando houver acesso permitido e terminal seguro.
+
+## Fase 4 • Interface
+
+frontend/ contém 18 vistas em módulos ES e CSS responsivo, temas e ícones locais, sem bibliotecas remotas. A escolha de JavaScript nativo permitiu executar o painel em módulos sem o pacote React/TypeScript indisponível. O comando `node tests/frontend.test.mjs` passou 9 de 9 testes, incluindo renderização HTML de todas as páginas, filtros, paginação, exportação e dados vindos do simulador Python. Não houve avaliação visual real. O MCP não encontrou Chrome. A instalação de Chromium Headless Shell pelo Playwright falhou com EAI_AGAIN em cdn.playwright.dev. Testes de navegador em tests/browser.cjs e tests/serve_browser.py aguardam dependências e permissão para abrir localhost.

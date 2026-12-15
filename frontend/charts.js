@@ -1,0 +1,133 @@
+import { html, number, empty, icon, option, date } from './ui.js'
+/** @import { EventSample } from './types' */
+
+const card = (title, action, body, wide='') => html`
+<section class="card ${wide}">
+  <div class="section-head"><h2>${title}</h2>${action}</div>
+  ${body}
+</section>`
+const link = (key, label) => html`<a class="text-link" href="#${key}">${label}${icon('right',14)}</a>`
+const stat = (key, title, value, picture, color, details, filter='') => html`
+<a href="#${key}" class="stat card" data-signal="${filter}">
+  <div><span>${title}</span><span class="stamp ${color}">${icon(picture,20)}</span></div>
+  <strong>${number(value)}</strong><footer>${details}</footer>
+</a>`
+const dot = (value, title, color) => html`<span class="dot ${color}">${number(value)} ${title}</span>`
+
+function portChart(ports) {
+  if (!ports.length) return empty('Aguardando o inventário das portas.', 'ports')
+  return html`<div class="port-chart">${ports.map(p => {
+    const total = p.count
+    const scale = Math.max(p.capacity || 0, total, 1)
+    const label = `${p.olt} · ${p.pon} · ${total} ONUs · ${p.working} operacionais`
+    return html`<button class="port-bar" type="button" data-action="port" data-olt="${p.olt_id}" data-pon="${p.pon}" title="${label}" aria-label="${label}">
+      <strong>${total}</strong>
+      <svg viewBox="0 0 20 100" preserveAspectRatio="none" aria-hidden="true">
+        <rect width="20" height="100" rx="3" fill="var(--rail)"/>
+        <rect width="20" y="${100 - total / scale * 100}" height="${total / scale * 100}" fill="var(--violet)" rx="2"/>
+        <rect width="20" y="${100 - p.working / scale * 100}" height="${p.working / scale * 100}" fill="var(--accent)" rx="2"/>
+      </svg>
+      <span>${p.pon}</span>
+      ${p.admin==='disabled' ? icon('lock',12) : null}
+    </button>`
+  })}</div><footer class="legend">
+    <span class="dot cyan">Operacionais</span><span class="dot violet">Demais ONUs</span>
+    <span>${icon('lock',12)} Porta desativada</span>
+  </footer>`
+}
+
+function distribution(rows, key) {
+  const groups = new Map()
+  rows.forEach(row => {
+    const values = key==='vlan' && row.networkVlans?.length ? row.networkVlans : [row[key] ?? '']
+    for (const value of values) groups.set(value, (groups.get(value) || 0) + 1)
+  })
+  if (!groups.size) return empty('Sem dados de distribuição.')
+  return html`<div class="distribution">${[...groups].sort((a,b) => b[1]-a[1]).map(([value, n]) =>
+    html`<button type="button" class="bar-row" data-action="filter" data-field="${key}" data-value="${value || '∅'}">
+      <span>${value || 'Sem identificação'}</span><strong>${n}</strong>
+      <progress value="${n}" max="${rows.length}"></progress><small>${number(Math.round(100*n/rows.length))}%</small>
+    </button>`)}</div>`
+}
+
+export const chronological = (a,b) => Date.parse(a.at) - Date.parse(b.at)
+
+/** Histórico em ordem temporal. Pontos com o mesmo horário continuam distinguíveis por título.
+ * @param {EventSample[]} history
+ */
+export function lineChart(history, optical=true) {
+  const points = history.filter(p => optical
+    ? p.kind==='optical' && Number.isFinite(p.onu_rx)
+    : p.kind==='availability' && Number.isFinite(p.online) && p.total > 0
+  ).sort(chronological).slice(-60)
+  if (!points.length) return empty('Nenhuma medição disponível para esta seleção.', 'monitor')
+  const values = points.map(p => optical ? p.onu_rx : Math.round(p.online / p.total * 10000)/100)
+  const min = optical ? Math.floor(Math.min(...values))-1 : 0
+  const max = optical ? Math.ceil(Math.max(...values))+1 : 100
+  const unit = optical ? 'dBm' : '%'
+  const color = optical ? 'var(--violet)' : 'var(--accent)'
+  const start = Date.parse(points[0].at)
+  const span = Date.parse(points.at(-1).at) - start
+  const coords = values.map((v, i) => ({
+    x: span ? 8 + 444 * ((Date.parse(points[i].at)-start)/span) : 230,
+    y: 8 + 124*(max-v)/(max-min),
+    label: `${date(points[i].at)} · ${number(v)} ${unit}`
+  }))
+  const path = coords.map(({x,y}) => `${x},${y}`).join(' ')
+  return html`<div class="trend">
+    <div class="trend-info"><strong>${number(values.at(-1))} ${unit}</strong>
+      <small>${optical ? 'ONU Rx' : 'ONUs operacionais'} · ${values.length} amostra${values.length===1?'':'s'}</small></div>
+    <div class="plot"><div class="ticks">${[max,(max+min)/2,min].map(v=>html`<span>${number(v)}</span>`)}</div>
+      <svg viewBox="0 0 460 140" preserveAspectRatio="none" aria-label="Últimas medições em ${unit}">
+        <path d="M0 8h460M0 70h460M0 132h460" stroke="var(--line)" stroke-dasharray="4 4"/>
+        <polygon points="8,132 ${path} 452,132" fill="${color}" opacity="${span ? .09 : 0}"/>
+        <polyline points="${path}" stroke="${color}" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        ${coords.map(({x,y,label}) => html`<circle cx="${x}" cy="${y}" r="${coords.length>15?2.5:4}"
+          stroke="var(--card)" fill="${color}" tabindex="0" aria-label="${label}"><title>${label}</title></circle>`)}
+      </svg>
+    </div>
+    <footer class="axis"><small>${date(points[0].at)}</small>${span ? html`<small>${date(points.at(-1).at)}</small>` : null}</footer>
+  </div>`
+}
+
+export function dashboard(data, chosen) {
+  const { olts, onus, ports, history, pending, alarms } = data
+  const hasData = olts.some(o => o.last_sync)
+  const hasState = olts.some(o=>o.status==='online')
+  const count = n => hasData ? n : null
+  const current = n => hasState ? n : null
+  const stateCount = state => (state==='unknown' ? count : current)(onus.filter(o => o.state===state).length)
+  const online = stateCount('working')
+  const unknown = stateCount('unknown')
+  const offline = current(onus.filter(o => ['LOS','DyingGasp','offline'].includes(o.state)).length)
+  const active = alarms.filter(a => !a.resolved_at).sort((a,b) => chronological(b,a))
+  const firstOlt = olts.find(o => o.id===chosen.olt) || olts[0]
+  const opticalOnus = onus.filter(o => o.optical_at || o.onu_rx != null)
+  const firstOnu = opticalOnus.find(o => o.key===chosen.onu) || opticalOnus[0]
+  return html`
+  <div class="metrics">
+    ${stat('olts','OLTs',olts.length,'olt','cyan',[
+      dot(olts.filter(o=>o.status==='online').length,'online','green'),
+      dot(olts.filter(o=>o.status==='offline').length,'offline','red')
+    ])}
+    ${stat('onus','ONUs autorizadas',count(onus.length),'onus','green',[dot(online,'online','green'),dot(offline,'offline','red')])}
+    ${stat('pending','Aguardando autorização',count(pending.length),'pending','amber',html`<span>ONUs pendentes ${icon('arrow',13)}</span>`)}
+    ${stat('onus','Sinal crítico',current(onus.filter(o=>o.signal==='Crítico').length),'signal','red',html`<span>Potência de recepção ${icon('arrow',13)}</span>`,'Crítico')}
+  </div>
+  <div class="state-row">
+    ${[['working','Operacionais',online,'green'],['LOS','LOS',stateCount('LOS'),'red'],['DyingGasp','DyingGasp',stateCount('DyingGasp'),'amber'],['offline','Offline sem causa',stateCount('offline'),'violet'],['unknown','Sem estado atual',unknown,'']].map(([state,label,n,color]) =>
+      html`<button type="button" class="state-filter" data-action="filter" data-field="state" data-value="${state}"><span class="dot ${color}">${label}</span><strong>${number(n)}</strong></button>`)}
+  </div>
+  <div class="overview">
+    ${card('Ocupação das portas GPON',link('ports','Ver portas'),portChart(ports),'full')}
+    ${card('Disponibilidade GPON',olts.length ? html`<select id="availability-olt" aria-label="OLT de disponibilidade">${olts.map(o=>option(o.id,o.name,firstOlt?.id))}</select>` : null,
+      lineChart(history.filter(p=>p.olt_id===firstOlt?.id),false))}
+    ${card('Potência óptica',opticalOnus.length ? html`<select id="optical-onu" aria-label="ONU de potência">${opticalOnus.map(o=>option(o.key,`${o.serial} · ${o.olt}`,firstOnu?.key))}</select>` : null,
+      lineChart(history.filter(p=>p.serial===firstOnu?.serial && p.olt_id===firstOnu?.olt_id)))}
+    ${card('ONUs por modelo',link('models','Modelos'),distribution(onus,'model'))}
+    ${card('ONUs por VLAN de rede',link('vlans','VLANs'),distribution(onus,'vlan'))}
+    ${card('Alarmes ativos',link('alarms','Ver alarmes'),active.length ? active.slice(0,5).map(a=>html`
+      <div class="event">${icon('alert')}<div><strong>${a.message}</strong><small>${a.olt} · ${a.serial || a.pon || a.kind}</small></div>
+      <small>${date(a.at)}</small></div>`) : empty(hasData ? 'Nenhum alarme ativo.' : 'Aguardando a primeira coleta.','alarms'),'full')}
+  </div>`
+}

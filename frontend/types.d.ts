@@ -1,0 +1,52 @@
+// Campos trocados com a API. Não persistir a sessão ou os dados do inventário no navegador.
+export type Role = 'admin' | 'operator' | 'viewer'
+export type Session = {username:string; role:Role; csrf:string; read_only:true}
+export type OnuState = 'working' | 'LOS' | 'DyingGasp' | 'offline' | 'unknown'
+export type TemplateId = 'veip-v1' | 'flow-v1' | 'flow-1ge-v1'
+export type Device = {
+  id:string; name:string; manufacturer:'ZTE'; model:'C300'; driver:'zte-c300'
+  host:string; username:string; ssh_port:number; fingerprint:string; legacy:boolean
+  enabled:boolean; interval:number; timeout:number; max_onus:number
+  optical_class:string; rx_limit:number; delta_limit:number
+}
+export type Olt = Device & {
+  status:'online' | 'offline' | 'unknown'; last_sync:string | null
+  syncing:boolean; last_attempt:string | null; error:string | null
+}
+export type Address = {olt_id:string; rack:number; pon:string; serial:string}
+export type Pending = Address & {stale:boolean}
+export type Plan = Address & {
+  shelf:number; slot:number; onu_id:number; name:string; description:string; model:string
+  user_vlan:number; vlan:number; upload:string; download:string; template:TemplateId
+}
+export type Simulation = {commands:string[]; read_only:true; message:string}
+export type Optical = {
+  olt_rx?:number | null; olt_tx?:number | null; onu_rx?:number | null; onu_tx?:number | null
+  up_loss?:number | null; down_loss?:number | null
+}
+export type Onu = Address & Optical & {
+  onu_id:number; name?:string; model:string; physical_model?:string; description?:string
+  user_vlan?:number; vlan?:number; services?:{vlan:number; user_vlan:number; service_port:number}[]
+  upload?:string; download?:string; template?:TemplateId; admin?:string; omcc?:string; config?:string
+  state:OnuState; last_state?:OnuState; stale:boolean; updated_at:string
+  optical_stale?:boolean; optical_at?:string; config_at?:string
+}
+export type EventSample = Optical & {
+  kind:'optical' | 'availability' | 'state'; at:string; serial?:string; pon?:string
+  state?:OnuState | 'online'; total?:number | null; online?:number | null
+}
+export type Scoped<T> = T & {olt_id:string}
+export type Overview = {
+  simulated:boolean; read_only:true; olts:Olt[]; onus:Onu[]; pending:Pending[]
+  cards:Scoped<{rack:number; shelf:number; slot:number; configured:string; actual:string; ports:number; status:string}>[]
+  ports:Scoped<{rack:number; pon:string; admin:'enabled' | 'disabled' | 'unknown'}>[]
+  models:Scoped<{name:string}>[]
+  profiles:Scoped<{name:string; direction:'up' | 'down'}>[]
+  vlans:Scoped<{vlan:number; configured:boolean; used:boolean}>[]
+  templates:{id:TemplateId; name:string; description:string}[]
+  alarms:Scoped<{at:string; kind:string; serial?:string; pon?:string; message:string; severity:'critical' | 'warning'; resolved_at:string | null}>[]
+  history:Scoped<EventSample>[]
+  backups:{name:string; at:string; size:number; verified:boolean}[]
+  audit?:{at:string; actor:string; action:string; detail:string}[]
+  users?:{username:string; role:Role; active:boolean}[]
+}
