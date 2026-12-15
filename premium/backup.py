@@ -28,17 +28,28 @@ def digest(path):
     return result.hexdigest()
 
 
-def _manifest(folder):
-    if folder.is_symlink() or (folder / "manifest.json").is_symlink():
-        raise ValueError("Link não permitido.")
-    manifest = json.loads((folder / "manifest.json").read_text())
+def _manifest(folder, *, cached=False):
+    marker = folder / "manifest.json"
+    if (folder.is_symlink() or marker.is_symlink() or not marker.is_file()
+            or marker.stat().st_size > 32768):
+        raise ValueError("Manifesto ausente ou inválido.")
+    manifest = json.loads(marker.read_text())
+    if (not isinstance(manifest, dict) or type(manifest.get("postgres")) is not bool
+            or not isinstance(manifest.get("files"), dict)
+            or not isinstance(manifest.get("at"), str)
+            or not datetime.fromisoformat(manifest["at"]).tzinfo):
+        raise ValueError("Manifesto incompleto.")
     expected = COMMON | {"database.dump" if manifest["postgres"] else "database.sqlite3"}
     if set(manifest["files"]) != expected:
         raise ValueError("Conjunto de arquivos incompleto.")
     for name, entry in manifest["files"].items():
         path = folder / name
-        if (not path.is_file() or path.is_symlink() or path.stat().st_size != entry["size"]
-                or path.stat().st_mtime_ns != entry["mtime_ns"]):
+        # Timestamps can change during a transfer. Only the inexpensive UI
+        # cache depends on them. Restore and rotation check actual content.
+        if (not isinstance(entry, dict) or not isinstance(entry.get("sha256"), str)
+                or not re.fullmatch("[0-9a-f]{64}", entry["sha256"])
+                or not path.is_file() or path.is_symlink() or path.stat().st_size != entry.get("size")
+                or (cached and path.stat().st_mtime_ns != entry.get("mtime_ns"))):
             raise ValueError("Arquivo ausente ou alterado.")
     return manifest
 
@@ -74,8 +85,8 @@ def listings(root):
     rows = []
     for folder in _dirs(root):
         try:
-            item = _manifest(folder)
-            rows.append(dict(name=folder.name, at=item["at"], verified=True,
+            item = _manifest(folder, cached=True)
+            rows.append(dict(name=folder.name, at=item["at"], verified=True, postgres=item["postgres"],
                              size=sum(v["size"] for v in item["files"].values())))
         except (OSError, ValueError, TypeError, KeyError):
             rows.append(dict(name=folder.name, at=None, verified=False, size=0))
@@ -136,13 +147,19 @@ def create(db, root=settings.BACKUPS, keep=7):
         verify(folder)
         folder.rename(final)
     db.audit("backup", "backup.verified", final.name)
-    for old in _dirs(root)[keep:]:
-        # Never rotate an unknown or damaged set. Investigate it separately.
+    remaining = keep
+    for old in _dirs(root):
+        # A corrupt or unrelated set must never evict a known-good backup.
         try:
-            metadata = _manifest(old)
-        except (ValueError, OSError, TypeError, KeyError):
+            metadata = verify(old)
+            if (metadata["postgres"] != db.postgres
+                    or {f.name for f in old.iterdir()} != set(metadata["files"]) | {"manifest.json"}):
+                continue
+        except (ValueError, OSError, TypeError, KeyError, sqlite3.Error, subprocess.SubprocessError):
             continue
-        if {f.name for f in old.iterdir()} == set(metadata["files"]) | {"manifest.json"}:
+        if remaining:
+            remaining -= 1
+        else:
             shutil.rmtree(old)
     return final
 
@@ -167,7 +184,8 @@ def daily():
     db = Database(settings.database_url())
     while True:
         try:
-            items = listings(settings.BACKUPS)
+            items = [item for item in listings(settings.BACKUPS)
+                     if item.get("postgres", db.postgres) == db.postgres]
             if not items or not items[0]["verified"] or time.time() - datetime.fromisoformat(
                     items[0]["at"]).timestamp() >= 86400:
                 create(db)

@@ -160,8 +160,8 @@ class StorageTests(unittest.TestCase):
         batch = fixture()
         self.inv.merge("lab", batch)
         prior = self.inv.olts()[0]["last_sync"]
-        self.inv.failure("lab", "timeout")
-        self.inv.failure("lab", "interrupted")
+        self.inv.failure("lab", "timeout", offline=True)
+        self.inv.failure("lab", "interrupted", offline=True)
         self.assertEqual(self.inv.olts()[0]["last_sync"], prior)
         result = self.inv.snapshot("lab")
         self.assertEqual(len(result["alarms"]), 1)
@@ -230,6 +230,23 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(onu["optical_stale"])
         self.inv.merge("lab", fixture())
         self.assertFalse(self.inv.snapshot("lab")["onus"][0]["optical_stale"])
+
+    def test_null_optical_measurements_retain_the_last_complete_reading_and_alert_once(self):
+        self.inv.merge("lab", fixture())
+        before = self.inv.snapshot("lab")["onus"][0]
+        batch = fixture()
+        for key in ("onu_rx", "onu_tx", "olt_rx", "olt_tx", "up_loss", "down_loss", "optical_at"):
+            batch["onus"][0][key] = None
+        self.inv.merge("lab", batch)
+        self.inv.merge("lab", batch)
+        stale = self.inv.snapshot("lab")
+        self.assertTrue(stale["onus"][0]["optical_stale"])
+        self.assertEqual(stale["onus"][0]["optical_at"], before["optical_at"])
+        self.assertEqual(stale["onus"][0]["onu_rx"], before["onu_rx"])
+        self.assertEqual([a["kind"] for a in stale["alarms"]], ["optical_stale"])
+        self.assertEqual([s["kind"] for s in self.inv.history("lab", before["serial"])].count("optical"), 1)
+        self.inv.merge("lab", fixture())
+        self.assertTrue(self.inv.snapshot("lab")["alarms"][0]["resolved_at"])
 
     def test_id_and_serial_reservations_expire_and_isolate_olts(self):
         self.inv.save_olt(olt("lab2"))

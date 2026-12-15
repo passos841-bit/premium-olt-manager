@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import pexpect
 
-from premium.zte import driver, DeviceError, collect
+from premium.zte import driver, DeviceError, TransportError, collect
 from premium.zte.simulator import SimulatedOLT
 
 
@@ -119,6 +119,41 @@ print("Permission denied")
                 with self.assertRaises(DeviceError) as failure:
                     terminal.read("show card")
             self.assertNotIn(self.login, str(failure.exception))
+            self.assertNotIsInstance(failure.exception, TransportError)
+            self.assertEqual(ssh.call_count, 1)
+
+    def test_only_explicit_connection_errors_mean_transport_failure(self):
+        for message, expected in (
+            ("ssh: connect to host 192.0.2.1 port 22: Connection refused", TransportError),
+            ("ssh: connect to host 192.0.2.1 port 22: Connection timed out", TransportError),
+            ("ssh: connect to host 192.0.2.1 port 22: Network is unreachable", TransportError),
+            ("ssh: connect to host 192.0.2.1 port 22: Operation not permitted", DeviceError),
+            ("ssh: connect to host 192.0.2.2 port 22: Connection refused", DeviceError),
+            ("Host key verification failed.", DeviceError),
+            ("Permission denied", DeviceError),
+        ):
+            with self.subTest(message=message), patch("premium.zte.driver.pexpect.spawn") as ssh:
+                ssh.return_value.before = message + "\r\n"
+                ssh.return_value.expect.side_effect = pexpect.EOF(self.login)
+                with driver.session(self.olt, self.login, self.enable) as terminal:
+                    with self.assertRaises(DeviceError) as failure:
+                        terminal.read("show card")
+                    self.assertIs(type(failure.exception), expected)
+                    self.assertNotIn(message, str(failure.exception))
+
+    def test_transport_confirmed_only_after_failed_read_retry(self):
+        with driver.session(self.olt, self.login, self.enable) as terminal, patch(
+            "premium.zte.driver.time.sleep"
+        ), patch("premium.zte.driver.pexpect.spawn") as ssh:
+            first, second = Mock(), Mock()
+            first.read_nonblocking.side_effect = ["partial", pexpect.TIMEOUT(self.login)]
+            terminal._term = first
+            second.expect.side_effect = [0, 1]
+            second.read_nonblocking.side_effect = [
+                "Connection to 192.0.2.1 closed by remote host.\r\n", pexpect.EOF(self.login)]
+            ssh.return_value = second
+            with self.assertRaises(TransportError):
+                terminal.read("show card")
             self.assertEqual(ssh.call_count, 1)
 
     def test_fragmented_prompt_and_paging(self):
@@ -166,6 +201,7 @@ print("Permission denied")
                             with self.assertRaises(DeviceError) as exc:
                                 terminal.read("show card")
                             self.assertNotIn(self.login, str(exc.exception))
+                            self.assertNotIsInstance(exc.exception, TransportError)
                         self.assertEqual(reconnect.call_count, 1)
                     first.sendline.assert_called_once_with("show card")
                     second.sendline.assert_called_once_with("show card")

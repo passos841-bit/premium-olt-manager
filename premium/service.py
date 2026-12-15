@@ -76,8 +76,7 @@ class Service:
                     settings.credentials(olt)
                 except (OSError, ValueError):
                     raise Conflict("Prepare as credenciais e a chave da OLT no servidor.") from None
-            self.inventory.save_olt(olt)
-            self.db.audit(user["username"], "olt.save", f'{olt["id"]} enabled={olt["enabled"]}')
+            self.inventory.save_olt(olt, actor=user["username"])
         return {"message": "Cadastro local salvo."}
 
     def simulate(self, user, plan, *, reserve):

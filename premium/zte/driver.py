@@ -37,7 +37,11 @@ class DeviceError(RuntimeError):
     """Somente mensagens estáticas. Nunca propagar o buffer de pexpect."""
 
 
-class _Disconnected(DeviceError):
+class TransportError(DeviceError):
+    """O cliente OpenSSH confirmou que não consegue se comunicar com o alvo."""
+
+
+class _RetryRead(DeviceError):
     pass
 
 
@@ -108,6 +112,18 @@ class _Session:
         self._term = None
         self._next = 0.0
 
+    def _check_transport(self, output):
+        # LC_ALL=C no processo SSH. EOF isolado pode ser falha local, senha
+        # rejeitada ou chave inválida. Nunca propagar a saída do terminal.
+        target = re.escape(self.olt["host"])
+        endpoint = rf"{target} port {self.olt['ssh_port']}"
+        if re.search(
+            rf"(?m)^(?:ssh: connect to host {endpoint}: (?:Connection refused|Connection timed out|"
+            rf"No route to host|Network is unreachable|Host is down)|"
+            rf"Connection reset by {endpoint}|Connection to {target} closed by remote host\.|"
+            rf"Timeout, server {target} not responding\.)\r*$", output):
+            raise TransportError("O transporte SSH da OLT está indisponível.") from None
+
     def close(self):
         if self._term is not None:
             try:
@@ -131,7 +147,12 @@ class _Session:
                     echo=False, timeout=self.olt["timeout"], dimensions=(48, 512),
                     env={"LC_ALL": "C", "TERM": "dumb", "PATH": "/usr/bin:/bin"},
                 )
-                self._term.expect(_PASSWORD)
+                try:
+                    # Permitir que o SSH comunique a causa antes do limite do PTY.
+                    self._term.expect(_PASSWORD, timeout=self.olt["timeout"] + 2)
+                except pexpect.EOF:
+                    self._check_transport(self._term.before)
+                    raise
                 self._term.sendline(self._password)
                 prompt = self._term.expect([_USER, _PRIV, _CONFIG, _PASSWORD])
                 if prompt == 0:
@@ -156,7 +177,11 @@ class _Session:
         window = ""
         size = 0
         while time.monotonic() < deadline and size < 8_000_000:
-            chunk = self._term.read_nonblocking(65536, timeout=max(0, deadline-time.monotonic()))
+            try:
+                chunk = self._term.read_nonblocking(65536, timeout=max(0, deadline-time.monotonic()))
+            except pexpect.EOF:
+                self._check_transport(window)
+                raise
             size += len(chunk)
             chunks.append(chunk)
             # Considerar prompts/paginadores fragmentados entre leituras.
@@ -184,7 +209,7 @@ class _Session:
                 if not raw:
                     raise DeviceError("Resposta sem dados.")
                 return raw
-        raise _Disconnected("Tempo ou volume de resposta excedido.")
+        raise _RetryRead("Tempo ou volume de resposta excedido.")
 
     def read(self, command):
         allow(command)
@@ -196,9 +221,11 @@ class _Session:
             try:
                 self._term.sendline(command)
                 return self._receive(command)
-            except (_Disconnected, OSError, pexpect.EOF, pexpect.TIMEOUT):
+            except (_RetryRead, TransportError, OSError, pexpect.EOF, pexpect.TIMEOUT) as error:
                 self.close()
                 if attempt:
+                    if isinstance(error, TransportError):
+                        raise
                     raise DeviceError("Consulta interrompida ou sem prompt final.") from None
             except pexpect.ExceptionPexpect:
                 raise DeviceError("Falha do terminal SSH.") from None

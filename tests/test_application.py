@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from unittest import TestCase, mock
@@ -92,6 +93,21 @@ class HttpTests(TestCase):
 
 
 class ServiceTests(TestCase):
+    def test_olt_save_and_audit_are_atomic(self):
+        svc = Service(Database(":memory:"))
+        svc.initialize()
+        actor = {"username": "noc", "role": "admin"}
+        update = dict(settings.AMARO, enabled=True)
+        with mock.patch("premium.service.settings.credentials"):
+            with mock.patch("premium.db.Transaction.audit", side_effect=DatabaseError):
+                with self.assertRaises(DatabaseError):
+                    svc.save(actor, update)
+            self.assertFalse(svc.lookup("amaro")["enabled"])
+            self.assertFalse(svc.db.audits())
+            svc.save(actor, update)
+        self.assertTrue(svc.lookup("amaro")["enabled"])
+        self.assertEqual([(e["actor"], e["action"]) for e in svc.db.audits()], [("noc","olt.save")])
+
     def test_startup_and_failsafe(self):
         with mock.patch.dict(os.environ, READ_ONLY="false"):
             with self.assertRaises(RuntimeError):
@@ -109,20 +125,51 @@ class ServiceTests(TestCase):
         inv = svc.inventory
         olt = dict(settings.AMARO, enabled=True)
         inv.save_olt(olt)
-        dummy = mock.Mock(side_effect=[{"partial": True}, RuntimeError("sensitive"), zte.fixture()])
+        dummy = mock.Mock(side_effect=[{"partial": True}, zte.DeviceError("sensitive"),
+                                      zte.TransportError("sensitive"), zte.fixture()])
         scheduler = Scheduler(inv, svc.db, collect=dummy, load=lambda o: (o, None, None))
         with mock.patch("premium.sync.time.time", return_value=4_000_000_000):
             scheduler.request("amaro", "lab").join(5)
-        self.assertEqual(inv.olts()[0]["status"], "offline")
+        self.assertEqual(inv.olts()[0]["status"], "unknown")
         with self.assertRaises(Conflict):
             scheduler.request("amaro", "lab")
         scheduler.run(olt)
         self.assertEqual(len(inv.snapshot("amaro")["onus"]), 2)
+        self.assertEqual(inv.olts()[0]["status"], "unknown")
+        self.assertNotIn("sensitive", str(inv.olts()))
+        scheduler.run(olt)
+        self.assertEqual(inv.olts()[0]["status"], "offline")
         self.assertNotIn("sensitive", str(inv.olts()))
         scheduler.run(olt)
         self.assertEqual(inv.olts()[0]["status"], "online")
         self.assertTrue(all(a["resolved_at"] for a in inv.snapshot("amaro")["alarms"]))
-        self.assertEqual(dummy.call_count, 3)
+        self.assertEqual(dummy.call_count, 4)
+
+    def test_missing_credentials_and_database_outage_never_imply_transport_failure(self):
+        svc = laboratory()
+        collect = mock.Mock(return_value=zte.fixture())
+        inv = svc.inventory
+        load = mock.Mock(side_effect=PermissionError("sensitive"))
+        scheduler = Scheduler(inv, svc.db, collect=collect, load=load)
+        scheduler.run(settings.AMARO)
+        collect.assert_not_called()
+        self.assertEqual(inv.olts()[0]["status"], "unknown")
+        self.assertEqual([a["kind"] for a in inv.snapshot("amaro")["alarms"]], ["collection"])
+        load.side_effect = None
+        load.return_value = (settings.AMARO, None, None)
+        scheduler.run(settings.AMARO)
+        self.assertEqual(inv.olts()[0]["status"], "online")
+        with mock.patch.object(inv,"merge",side_effect=DatabaseError("sensitive")), \
+             mock.patch.object(inv,"failure",side_effect=DatabaseError("sensitive")):
+            scheduler.run(settings.AMARO)
+        self.assertEqual(len(scheduler.pending_failures), 1)
+        scheduler.tick()
+        self.assertEqual(collect.call_count, 2)
+        self.assertFalse(scheduler.pending_failures)
+        self.assertEqual(inv.olts()[0]["status"], "unknown")
+        self.assertIn("banco de dados", inv.olts()[0]["error"])
+        self.assertNotIn("sensitive", str(inv.olts()))
+        self.assertFalse(any(a["kind"]=="communication" for a in inv.snapshot("amaro")["alarms"]))
 
     def test_secret_binding(self):
         with tempfile.TemporaryDirectory() as root:
@@ -162,3 +209,36 @@ class ServiceTests(TestCase):
             with self.assertRaises(ValueError):
                 backup.verify(folder)
             self.assertFalse(backup.listings(root)[0]["verified"])
+
+    def test_backup_rotation_counts_only_verified_sets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            svc = laboratory(root / "db")
+            valid = backup.create(svc.db, root, keep=2)
+            broken = backup.create(svc.db, root, keep=2)
+            payload = broken / "inventory.json"
+            original = payload.stat()
+            payload.write_bytes(b" " * original.st_size)
+            os.utime(payload, ns=(original.st_atime_ns, original.st_mtime_ns))
+            second = backup.create(svc.db, root, keep=2)
+            self.assertTrue(backup.verify(valid))
+            self.assertTrue(backup.verify(second))
+            with self.assertRaises(ValueError):
+                backup.verify(broken)
+            backup.create(svc.db, root, keep=2)
+            self.assertFalse(valid.exists())
+            self.assertTrue(broken.exists())
+            self.assertTrue(backup.verify(second))
+
+    def test_backup_transfer_changing_only_mtimes_can_be_verified_and_restored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            svc = laboratory(root / "db")
+            original = backup.create(svc.db, root)
+            copied = root / "transfer"
+            shutil.copytree(original, copied)
+            for path in copied.iterdir():
+                os.utime(path, (1, 1))
+            self.assertTrue(backup.verify(copied))
+            backup.restore_sqlite(copied, root / "restore")
+            self.assertFalse(Service(Database(root / "restore")).lookup("amaro")["enabled"])

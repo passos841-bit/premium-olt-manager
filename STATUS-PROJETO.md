@@ -23,3 +23,7 @@ scripts/diagnostico reúne leituras do host. O driver foi exercitado em pseudote
 ## Fase 4 • Interface
 
 frontend/ contém 18 vistas em módulos ES e CSS responsivo, temas e ícones locais, sem bibliotecas remotas. A escolha de JavaScript nativo permitiu executar o painel em módulos sem o pacote React/TypeScript indisponível. O comando `node tests/frontend.test.mjs` passou 9 de 9 testes, incluindo renderização HTML de todas as páginas, filtros, paginação, exportação e dados vindos do simulador Python. Não houve avaliação visual real. O MCP não encontrou Chrome. A instalação de Chromium Headless Shell pelo Playwright falhou com EAI_AGAIN em cdn.playwright.dev. Testes de navegador em tests/browser.cjs e tests/serve_browser.py aguardam dependências e permissão para abrir localhost.
+
+## Fase 5 • Simulação e segurança
+
+Três variantes versionadas, validação e reconstrução da prévia com parsers, nomes restritos, revisão pelo operador e reserva local de cinco minutos. IDs e seriais em uso são bloqueados. Não existe caminho de execução real. Ajustes posteriores à revisão independente distinguiram falha de transporte confirmada de estado desconhecido, tornaram o cadastro e sua auditoria atômicos e corrigiram a rotação de conjuntos inválidos. Falhas de gravação de estado podem ficar em memória até a recuperação do banco e se perder num reinício. A suíte ZTE isolada chegou a 26 testes aprovados.

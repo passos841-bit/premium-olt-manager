@@ -37,6 +37,8 @@ _MESSAGES = {
     "DyingGasp": ("warning", "Indicação de desligamento ou perda de alimentação."),
     "offline": ("warning", "ONU fora de operação na GPON."),
     "communication": ("critical", "Falha de comunicação com a OLT."),
+    "collection": ("warning", "Falha de coleta. Disponibilidade da OLT desconhecida."),
+    "optical_stale": ("warning", "Sem leitura de potência na última consulta desta ONU."),
     "signal": ("critical", "Potência recebida na ONU abaixo do limite configurado."),
     "degradation": ("warning", "Queda de potência recebida na ONU."),
 }
@@ -66,8 +68,8 @@ def _olt(tx, olt_id):
 def _summary(row):
     value = json.loads(row["settings"])
     status = row["status"]
-    if status == "online":
-        observed = datetime.fromisoformat(row["last_sync"])
+    if status in ("online", "offline"):
+        observed = datetime.fromisoformat(row["last_sync"] if status == "online" else row["last_attempt"])
         if datetime.now(timezone.utc) - observed > timedelta(seconds=2 * value["interval"]):
             status = "unknown"
     return dict(value, status=status, cursor=row["next_cursor"], last_sync=row["last_sync"],
@@ -103,7 +105,7 @@ def _validate_snapshot(snapshot):
             if not isinstance(raw["services"], list):
                 raise ValueError("Lista de serviços inválida.")
             onu["services"] = [_only(s, "service_port user_vlan vlan") for s in raw["services"]]
-        if "optical_at" in onu:
+        if onu.get("optical_at") is not None:
             try:
                 stamp = datetime.fromisoformat(onu["optical_at"].replace("Z", "+00:00"))
                 if not stamp.tzinfo:
@@ -179,7 +181,10 @@ def _observe(tx, olt, at, alarms, previous, new):
     # Never transfer VLANs, customer or optical data to a new physical position.
     if (previous.get("pon"), previous.get("onu_id")) != (pon, new["onu_id"]):
         previous = {}
-    current = dict(previous, **new, updated_at=at)
+    # Optical fields and their timestamp are a unit. Empty or missing power
+    # data must never erase the last known reading or advance its timestamp.
+    current = dict(previous, updated_at=at)
+    current.update((k, v) for k, v in new.items() if k not in _OPTICAL and k != "optical_at")
     if state != "unknown":
         current["last_state"] = state
         for condition in ("LOS", "DyingGasp", "offline"):
@@ -189,19 +194,21 @@ def _observe(tx, olt, at, alarms, previous, new):
 
     if "services" in new:
         current["config_at"] = at
-    if state != "working" or "services" in new or any(k in new for k in _OPTICAL):
+    polled = "services" in new or "optical_at" in new or any(k in new for k in _OPTICAL)
+    if state != "working" or polled:
         # A skipped turn in the rotating batch is normal. A missed reading on
         # the ONU's own turn leaves an explicitly stale, last-known sample.
         current["optical_stale"] = state != "working" or new.get("onu_rx") is None
-    if any(k in new for k in _OPTICAL) and (
+        if state == "working":
+            alarms.set("optical_stale", current["optical_stale"], serial, pon)
+    if any(new.get(k) is not None for k in _OPTICAL) and (
         not new.get("optical_at") or new["optical_at"] != previous.get("optical_at")
     ):
         # One optical sample is atomic, never mix directions across times.
         sample = {key: new.get(key) for key in _OPTICAL}
         measured = new.get("optical_at") or at
         current.update(sample, optical_at=measured)
-        if any(value is not None for value in sample.values()):
-            _record(tx, olt["id"], measured, "optical", serial=serial, pon=pon, **sample)
+        _record(tx, olt["id"], measured, "optical", serial=serial, pon=pon, **sample)
         rx, prior = sample["onu_rx"], previous.get("onu_rx")
         limit, delta = olt.get("rx_limit"), olt.get("delta_limit")
         if rx is not None and limit is not None:
@@ -231,7 +238,7 @@ class Inventory:
     def __init__(self, db: Database):
         self.db = db
 
-    def save_olt(self, olt):
+    def save_olt(self, olt, *, actor=None):
         settings = _only(olt, _OLT_KEYS)
         olt_id = settings.get("id")
         if not isinstance(olt_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", olt_id):
@@ -255,6 +262,8 @@ class Inventory:
                 "INSERT INTO olts(id,settings) VALUES(?,?) ON CONFLICT(id) DO UPDATE "
                 "SET settings=excluded.settings", olt_id, _encode(settings),
             )
+            if actor is not None:
+                tx.audit(actor, "olt.save", f'{olt_id} enabled={settings["enabled"]}')
 
     def olts(self):
         with self.db.transaction() as tx:
@@ -300,6 +309,7 @@ class Inventory:
             olt = _summary(_olt(tx, olt_id))
             alarms = _Alarms(tx, olt_id, at)
             alarms.set("communication", False)
+            alarms.set("collection", False)
             old = {r["serial"]: json.loads(r["sample"]) for r in
                    tx.all("SELECT serial,sample FROM onus WHERE olt_id=?", olt_id)}
             # A complete read updates presence. Retain absent serials for
@@ -323,15 +333,18 @@ class Inventory:
                 "next_cursor=?,catalog=? WHERE id=?", at, at, cursor, _encode(catalog), olt_id,
             )
 
-    def failure(self, olt_id, error):
+    def failure(self, olt_id, error, *, offline=False, at=None):
         with self.db.transaction(write=True) as tx:
             tx.lock("inventory")
-            _olt(tx, olt_id)
-            at = now_iso()
-            tx.execute("UPDATE olts SET status='offline',last_attempt=?,error=? WHERE id=?",
-                       at, safe_detail(error), olt_id)
-            _record(tx, olt_id, at, "availability", state="offline", online=None, total=None)
-            _Alarms(tx, olt_id, at).set("communication", True)
+            current = _olt(tx, olt_id)
+            at = at or now_iso()
+            if current["last_attempt"] and current["last_attempt"] >= at:
+                return  # A successful newer collection supersedes queued failures.
+            state = "offline" if offline else "unknown"
+            tx.execute("UPDATE olts SET status=?,last_attempt=?,error=? WHERE id=?",
+                       state, at, safe_detail(error), olt_id)
+            _record(tx, olt_id, at, "availability", state=state, online=None, total=None)
+            _Alarms(tx, olt_id, at).set("communication" if offline else "collection", True)
 
     def reserve(self, olt_id, pon, onu_id, serial, actor):
         if not isinstance(serial, str) or type(onu_id) is not int:
