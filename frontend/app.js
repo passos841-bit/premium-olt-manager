@@ -1,4 +1,4 @@
-import { $, html, render, date, brand, icon, iconButton, themeButton, option, empty } from './ui.js'
+import { $, html, render, date, brand, icon, iconButton, themeButton, option, empty, OLT_READS, timeoutFor } from './ui.js'
 import { dashboard, rxChart, periods } from './charts.js'
 import { prepare, titles, groups, roles, admin, needsAdmin, baseQuery, listing, results, matching, csvContent, onuDetails, onuTimeline } from './pages.js'
 import { login, newUser, disableUser, oltForm, oltBody } from './forms.js'
@@ -68,7 +68,7 @@ async function api(endpoint, body) {
   try {
     response = await fetch('/api/'+endpoint, {
       method:body?'POST':'GET', cache:'no-store', credentials:'same-origin', redirect:'error',
-      headers, body:body ? JSON.stringify(body) : undefined, signal:AbortSignal.timeout(20000)
+      headers, body:body ? JSON.stringify(body) : undefined, signal:AbortSignal.timeout(timeoutFor(endpoint))
     })
   } catch {
     throw new Error('Falha de comunicação com o servidor. Confirme o estado antes de repetir a operação.')
@@ -490,6 +490,9 @@ document.addEventListener('submit',async event=>{
   button.disabled=true
   const fields=Object.fromEntries(new FormData(form))
   const endpoint=form.getAttribute('id').replace('-form','')
+  const apiRoute={replace:'replace_prepare','replace-approve':'replace_approve'}[endpoint] ?? endpoint
+  const label=button.innerHTML
+  if (OLT_READS.includes(apiRoute)) button.textContent='Lendo a OLT… pode levar 1 minuto'
   try {
     if (endpoint==='login') {
       state.user=await api('login',fields)
@@ -519,7 +522,11 @@ document.addEventListener('submit',async event=>{
     }
   } catch(e) {
     showError(form,e.message)
+    // O servidor pode ter concluído mesmo sem a resposta chegar: mostrar o que existe.
+    if (apiRoute.startsWith('replace')) loadReplacements()
+    else if (apiRoute==='approve' || apiRoute==='draft') loadOperations()
   } finally {
+    button.innerHTML=label
     if (form.elements.password) form.elements.password.value=''
     button.disabled=false
   }

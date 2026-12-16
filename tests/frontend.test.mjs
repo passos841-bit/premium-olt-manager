@@ -274,3 +274,12 @@ test('reprovisionamento: só admin, conteúdo escapado e sem execução em produ
   assert.doesNotMatch(page, /data-action="replace-run"/)
   assert.doesNotMatch(page, /undefined|NaN|\[object Object\]/)
 })
+
+test('rotas que leem a OLT não desistem antes do servidor', async () => {
+  const { OLT_READS, timeoutFor } = await import('../frontend/ui.js')
+  for (const route of ['replace_prepare','replace_approve','replace_check','approve','check','discover']) {
+    assert.ok(OLT_READS.includes(route), route)
+    assert.ok(timeoutFor(route) > 300000, route + ' precisa cobrir a espera da trava de sessão')
+  }
+  assert.equal(timeoutFor('overview'), 20000)
+})

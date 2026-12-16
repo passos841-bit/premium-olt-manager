@@ -108,6 +108,7 @@ class Replacement:
                    for o in snapshot["onus"]):
             raise Conflict("Serial, porta e ONU ID não correspondem ao inventário.")
         self._free_to_prepare(oid, serial, pon, onu_id)
+        started = time.monotonic()
         try:
             with self.provisioning._reader(olt) as reader:
                 backup = replacer.capture(reader, pon, onu_id, serial, {p["pon"] for p in snapshot["ports"]})
@@ -125,7 +126,8 @@ class Replacement:
                        actor, now_iso(), now_iso(), int(time.time()) + TTL)
             tx.audit(actor, "maintenance.preview", f"{oid} {pon}:{onu_id}")
         self._event(op_id, actor, "backup", "gerado e conferido",
-                    f'{len(backup["interface"]) + len(backup["omci"]) + 1} linhas, template {backup["template"]}')
+                    f'{len(backup["interface"]) + len(backup["omci"]) + 1} linhas, template {backup["template"]}, '
+                    f'leitura em {time.monotonic() - started:.0f} s')
         return self.get(op_id)
 
     def _free_to_prepare(self, oid, serial, pon, onu_id):

@@ -245,3 +245,17 @@ Publicado no painel. READ_ONLY=true. Nenhuma desautorização ou autorização r
 **Não validado.** "Gerar backup e prévia" pelo painel contra a OLT real (o running-config global completo não passou pelo novo código), comportamento da C300 em modo de configuração, ONU recém-cadastrada e sem serviço, SmartOLT.
 
 **Retomada.** `cd /root/premium-olt-manager && docker compose ps && python3 -m unittest discover -v && node tests/frontend.test.mjs && node tests/browser.cjs`
+
+## Correção • "Falha de comunicação" no backup individual • 16/12/2026
+
+**Sintoma.** "Gerar backup e prévia" da copa.1 mostrava falha de comunicação.
+
+**Causa raiz.** O painel desistia de qualquer requisição em 20 s (frontend). O backup lê a OLT dentro da requisição e leva ~34 s (21 s só no `show running-config`). O servidor concluía normalmente. Sem erro no log, sem relação com concorrência ou com o túnel.
+
+**Solicitação anterior.** Criou a prévia às 01:53:16 UTC, só com leitura, sem liberação e sem execução; expira em 10 minutos.
+
+**Correção.** Prazo de 360 s para as seis rotas que leem a OLT (backup, confirmação, conferência, autorização e busca), texto de espera, lista recarregada quando a requisição falha e duração da leitura na auditoria. Não houve mudança no executor nem nos comandos.
+
+**Verificação.** Navegador contra a AMARO real, em instância temporária (mesmo código, banco em memória, conta descartável): antes, erro aos 20,1 s com o servidor terminando aos 34,2 s; depois, prévia na tela aos 34,3 s e cancelada. Somente `show`. Laboratório: browser.cjs atrasa a resposta em 22 s. 182 Python, 15 frontend.
+
+**Limite conhecido.** A leitura continua síncrona; se a conexão cair, reabrir a lista mostra o resultado. A confirmação repete a leitura (~34 s).
