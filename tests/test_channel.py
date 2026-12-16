@@ -375,11 +375,19 @@ class Wire(TestCase):
         data = self.fake_state()
         data["pending"][1] = 0  # quando o administrador retoma, a ONU já sincronizou
         self.save(data)
-        restored = self.replace(self.confirm(self.svc.replacement.get(done["op_id"])))
+        op = self.svc.replacement.get(done["op_id"])
+        with self.assertRaisesRegex(Conflict, "Recuperar VEIP"):
+            self.replace(self.confirm(op))
+        with mock.patch.object(replacer.recover_veip, "__kwdefaults__",
+                               dict(reboot_allowed=True, sleep=lambda s: None)):
+            restored = self.svc.replacement.recover_veip(ADMIN, dict(
+                op_id=op["op_id"], serial=op["serial"], commands_hash=op["commands_hash"], password=self.secret,
+                accept_reboot=True), "lab")
         self.assertEqual(restored["state"], "completed", restored["result"])
+        index = "pon-onu-mng gpon-onu_1/8/2:7"
         self.assertEqual(self.fake_state()["received"][sent:], [
-            "configure terminal", "pon-onu-mng gpon-onu_1/8/2:7", "switchport-bind switch_0/1 veip 1",
-            "exit", "end"])
+            "configure terminal", index, "reboot", "end",
+            "configure terminal", index, "switchport-bind switch_0/1 veip 1", "exit", "end"])
         self.assertEqual(restored["result"]["preservation"]["others"], [])
 
     def test_service_lines_are_not_sent_while_the_onu_does_not_sync(self):

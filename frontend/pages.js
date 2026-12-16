@@ -85,7 +85,7 @@ const caption = (page,key) => isOnu(page) && key==='model' ? 'Tipo configurado' 
 function display(key,v) {
   if (blank(v)) return '—'
   if (typeof v==='boolean') return v ? 'Sim' : 'Não'
-  if (['at','updated_at','optical_at','rx_at','last_sync','last_optical','resolved_at','first_seen','last_seen'].includes(key)) return date(v)
+  if (['at','updated_at','optical_at','config_at','rx_at','last_sync','last_optical','resolved_at','first_seen','last_seen'].includes(key)) return date(v)
   if (key==='role' && Object.hasOwn(roles,v)) return roles[v]
   if (localized.has(key) && Object.hasOwn(values,v)) return values[v]
   if (typeof v==='number') return ['vlan','user_vlan','ssh_port','onu_id'].includes(key) ? String(v) : number(v)
@@ -246,7 +246,7 @@ export function listing(page, query, rows, user) {
   </section>`
 }
 export function onuDetails(onu, period='24h') {
-  return html`<div class="facts">${onuFields.map(k=>html`<div><small>${caption('onus',k)}</small><strong>${cell(k,onu)}</strong></div>`)}</div>
+  return html`${onu.optical_stale ? html`<p class="warnings">Os valores ópticos são da última leitura válida (${date(onu.optical_at ?? onu.rx_at)}), não são atuais.</p>` : null}<div class="facts">${onuFields.map(k=>html`<div><small>${caption('onus',k)}</small><strong>${cell(k,onu)}</strong></div>`)}</div>
   <h3>Potência óptica Rx</h3>${periodTabs(period,'modal')}<div id="rx-series" aria-live="polite">Carregando…</div>
   <h3>Eventos e medições individuais</h3><div id="onu-history" aria-live="polite">Carregando…</div>`
 }

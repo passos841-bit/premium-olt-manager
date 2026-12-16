@@ -158,6 +158,22 @@ class Cases:
                 listed = [o["serial"] for o in self.svc.inventory.snapshot("amaro")["onus"]]
                 self.assertEqual(TARGET in listed, not gone)
 
+    def test_rename_and_reboot_read_only_what_they_use(self):
+        for kind, extra in (("rename", dict(params=dict(name="novo.nome"))), ("reboot", {})):
+            with self.subTest(kind=kind):
+                self.channel.commands.clear()
+                op = self.prepare(kind, **extra)
+                self.assertEqual(len(self.channel.commands), 2, self.channel.commands)
+                self.assertTrue(op["backup"]["light"])
+                done = self.run_op(op=op)
+                self.assertEqual(done["state"], "completed", done["result"])
+                self.assertNotIn("show onu running config gpon-onu_1/8/2:7", self.channel.commands)
+                self.assertFalse(any(x["restorable"] for x in self.flow.listing()))
+        onu = next(o for o in self.svc.inventory.snapshot("amaro")["onus"] if o["serial"] == TARGET)
+        self.assertEqual(onu["name"], "novo.nome")
+        self.assertFalse(onu["optical_stale"])
+        self.assertIsNotNone(onu["optical_at"])
+
     def test_rename_speed_and_reboot_touch_only_the_selected_onu(self):
         neighbor = self.neighbor()
         renamed = self.run_op(op=self.prepare("rename", params=dict(name="Casa  Nova", description="")))

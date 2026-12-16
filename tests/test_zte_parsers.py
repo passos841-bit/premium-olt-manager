@@ -139,6 +139,21 @@ Profile name: TEST
         raw += "\n dhcp-ip ethuni eth_0/3 from-onu\n dhcp-ip ethuni eth_0/4 from-onu"
         self.assertEqual(p.omci(raw, "1/8/1:3"), "flow-v1")
 
+    def test_impossible_power_is_discarded_and_the_attenuation_is_never_taken_as_power(self):
+        # Formato observado na C300 AMARO; o +8.164 é o valor devolvido logo após um reprovisionamento.
+        raw = (" up      Rx :-19.004(dbm)      Tx:2.640(dbm)        21.644(dB)\n\n"
+               " down    Tx :6.446(dbm)        Rx:-17.472(dbm)      23.918(dB)\n")
+        good = p.optical(raw)
+        self.assertEqual((good["olt_rx"], good["onu_tx"], good["olt_tx"], good["onu_rx"]),
+                         (-19.004, 2.64, 6.446, -17.472))
+        bad = p.optical(raw.replace("-17.472", "8.164"))
+        self.assertNotIn("onu_rx", bad)
+        self.assertNotIn("down_loss", bad)
+        self.assertEqual((bad["olt_rx"], bad["olt_tx"], bad["up_loss"]), (-19.004, 6.446, 21.644))
+        port = ("Onu                 Rx power\n------------------------------------\n"
+                "gpon-onu_1/8/16:1   8.164(dbm)\ngpon-onu_1/8/16:2   -17.448(dbm)\n")
+        self.assertEqual(p.rx_power(port, "1/8/16"), {1: None, 2: -17.448})
+
     def test_incomplete_optical_reading(self):
         raw = "up Rx : -20.557(dbm) Tx:2.609(dbm) 23.166(dB)"
         with self.assertRaises(p.Incomplete):

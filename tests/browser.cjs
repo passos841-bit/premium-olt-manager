@@ -120,6 +120,12 @@ async function test() {
     await panel.locator('#rename-form [name=name]').fill('Casa renomeada')
     await panel.locator('#rename-form button[type=submit]').click()
     await run('TEST00000007')
+    // a janela e a lista mostram o nome novo sem recarregar a página
+    await panel.locator('#dialog-title').getByText('Casa renomeada',{exact:false}).waitFor()
+    await panel.locator('#onu-details').getByText('Casa renomeada',{exact:false}).first().waitFor()
+    assert.match(await page.locator('main tbody').innerText(),/Casa renomeada/)
+    await panel.locator('[data-kind=reboot]').click()
+    await run('TEST00000007')
     await panel.locator('[data-kind=reprovision]').click()
     await run('TEST00000007')
     await page.screenshot({path:'artifacts/replace-done.png'})

@@ -189,6 +189,76 @@ def capture(reader, pon, onu_id, serial, ports):
                 interface=interface, omci=omci, gpon_state=state.get("state", "unknown"), onu_rx=rx)
 
 
+def _labels(reader, backup):
+    head = f"interface gpon-onu_{_index(backup)}"
+    lines = block(reader.read(f"show running-config {head}"), head)
+    if lines is None:
+        raise ValueError("Interface ilegível.")
+    return [x for x in lines if x.startswith(("name ", "description "))]
+
+
+def _mine(reader, backup):
+    """Confere serial, porta e ONU ID. Devolve os cadastros vizinhos."""
+    registered = _port(reader, backup["pon"])[1]
+    if registered.get(backup["onu_id"], ("", ""))[1] != backup["serial"]:
+        raise Refused("O serial não está mais neste ONU ID. Nada foi enviado.")
+    return {str(i): list(v) for i, v in registered.items() if i != backup["onu_id"]}
+
+
+def essentials(reader, pon, onu_id, serial, ports, kind):
+    """Para renomear ou reiniciar não há o que restaurar: só o que a própria operação usa."""
+    if pon not in ports:
+        raise Refused("Porta fora do inventário.")
+    backup = dict(serial=serial, pon=pon, onu_id=onu_id, light=True, interface=[], omci=[], gpon_state="unknown")
+    try:
+        admin, registered = _port(reader, pon)
+        model, found = registered.get(onu_id, ("", ""))
+        if admin != "enabled" or found != serial:
+            raise Refused("O serial informado não está neste ONU ID. Nada foi preparado.")
+        backup.update(model=model, registration=f"onu {onu_id} type {model} sn {serial}")
+        if kind == "rename":
+            backup["interface"] = _labels(reader, backup)
+        else:
+            row = parsers.states(reader.read(f"show gpon onu state gpon-olt_{pon}"), pon).get(onu_id, {})
+            backup["gpon_state"] = row.get("state", "unknown")
+    except Refused:
+        raise
+    except Exception:
+        raise Refused("Leitura incompleta. Nada foi alterado.") from None
+    return backup
+
+
+def _observe_light(reader, backup):
+    neighbors = _mine(reader, backup)
+    applied = kind_of(backup) != "rename" or set(target(backup)["interface"]) <= set(_labels(reader, backup))
+    return dict(situation="original" if applied else "partial", neighbors=neighbors, interface=[], omci=[],
+                defaults=[])
+
+
+def _rename(channel, backup, record):
+    wanted = set(target(backup)["interface"])
+    try:
+        baseline, current = _mine(channel, backup), set(_labels(channel, backup))
+    except Exception:
+        raise Refused("Não foi possível conferir a situação atual na OLT.") from None
+    if wanted <= current:
+        record("conferência", "já aplicada", "nada a enviar")
+        return _blank(baseline)
+    if not current <= set(backup["interface"]) | wanted:
+        raise Refused("O nome mudou depois da conferência. Gere uma nova operação.")
+    record("conferência prévia", "aprovada", "serial, porta e ID conferidos")
+    _phase(channel, backup, "change", commands(backup)["change"], record, 1)
+    try:
+        neighbors, current = _mine(channel, backup), set(_labels(channel, backup))
+    except Exception:
+        raise Aborted("Não foi possível confirmar a alteração.", uncertain=True) from None
+    if neighbors != baseline or not wanted <= current:
+        record("conferência final", "divergente", "")
+        raise Aborted("A conferência do nome falhou. Confira a ONU.", uncertain=False)
+    record("conferência final", "confirmada", "")
+    return _blank(baseline)
+
+
 def observe(reader, backup, ports, *, tolerate=False):
     """Situação atual do ID aprovado e das demais ONUs da porta, só com leituras.
 
@@ -196,6 +266,8 @@ def observe(reader, backup, ports, *, tolerate=False):
     são separadas em `defaults`. Antes de desautorizar a comparação é sempre exata.
     """
     pon, onu_id, serial, index = backup["pon"], backup["onu_id"], backup["serial"], _index(backup)
+    if backup.get("light"):
+        return _observe_light(reader, backup)
     registered = _port(reader, pon)[1]
     neighbors = {str(i): list(v) for i, v in registered.items() if i != onu_id}
     elsewhere = any(sn == serial for i, (_, sn) in registered.items() if i != onu_id)
@@ -320,6 +392,8 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=None):
     for phase, lines in plan.items():
         for command in lines:
             guard(command, backup, phase)
+    if kind == "rename" and backup.get("light"):
+        return _rename(channel, backup, record)
     if kind in ("rename", "speed"):
         return _change(channel, backup, ports, record, sleep)
     if kind == "reboot":
@@ -438,6 +512,21 @@ def _change(channel, backup, ports, record, sleep):
 
 
 def _reboot(channel, backup, ports, record, sleep):
+    if backup.get("light"):
+        try:
+            neighbors = _mine(channel, backup)
+            row = parsers.states(channel.read(f'show gpon onu state gpon-olt_{backup["pon"]}'),
+                                 backup["pon"]).get(backup["onu_id"], {})
+        except Exception:
+            raise Refused("Não foi possível conferir a situação atual na OLT.") from None
+        if row.get("state") != "working":
+            raise Refused("A ONU não está working. O reinício por OMCI não chega até ela.")
+        record("conferência prévia", "aprovada", "serial, porta, ID e estado")
+        _phase(channel, backup, "change", commands(backup)["change"], record, 1)
+        sleep(ONLINE_WAIT * 3)
+        result = _blank(neighbors)
+        _synchronize(channel, backup, result, record, sleep)
+        return result
     try:
         before = observe(channel, backup, ports, tolerate=True)
     except Exception:
@@ -491,6 +580,7 @@ def _synchronize(channel, backup, result, record, sleep):
             if result["gpon_state"] == "working":
                 power = parsers.optical(channel.read(f"show pon power attenuation gpon-onu_{_index(backup)}"))
                 result["onu_rx"], result["olt_rx"] = power.get("onu_rx"), power.get("olt_rx")
+                result["optical"] = power
         except Exception:
             record("leitura de estado", "incompleta", "nova tentativa")
         if not expected or (result["gpon_state"] == "working" and result["onu_rx"] is not None):

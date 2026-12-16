@@ -331,16 +331,15 @@ async function followJob(job) {
   const authorize=job.kind==='authorize'
   if (job.state==='done' && job.op_id && state.user===account) {
     const query=new URLSearchParams({op_id:job.op_id})
-    if (authorize) showOperation(await api('operation?'+query))
-    else {
+    if (authorize) {
+      const op=await api('operation?'+query)
+      state.operation=op
+      await refreshData(op.serial,op.olt_id)
+      showOperation(op)
+    } else {
       const op=await api('replacement?'+query)
       showReplacement(op)
-      if (['remove','restore','reprovision'].includes(op.kind) && op.state==='completed') {  // listas atualizadas na hora
-        state.snapshot=await api('overview')
-        state.data=prepare(state.snapshot,state.olt)
-        if (op.kind!=='reprovision') $('.onu-actions')?.remove()
-        paint()
-      }
+      if (!['preview','approved','cancelled'].includes(op.state)) await refreshData(op.serial,op.olt_id)
     }
   } else if (authorize) { toast(job.error); loadOperations() }
   else { if (job.state==='failed') toast(job.error); loadReplacements() }
@@ -365,7 +364,10 @@ async function loadRx(row, node, period, scope) {
 async function detail(row) {
   state.detailRow=row
   state.replacement=null
-  modal(row.name ? `${row.name} · ${row.serial}` : row.serial,html`${onuActions(row,state.user)}${onuDetails(row,state.rxPeriod)}`)
+  modal(row.name ? `${row.name} · ${row.serial}` : row.serial,html`${onuActions(row,state.user)}<div id="onu-details">${onuDetails(row,state.rxPeriod)}</div>`)
+  await loadDetail(row)
+}
+async function loadDetail(row) {
   loadRx(row,$('#rx-series'),state.rxPeriod,'modal')
   const node=$('#onu-history')
   try {
@@ -373,6 +375,26 @@ async function detail(row) {
     const series=await api('history?'+params)
     if (node.isConnected) render(node,onuTimeline(series))
   } catch(e) { node.textContent=e.message }
+}
+/** Depois de qualquer operação: lista, página e janela aberta mostram o que acabou de ser lido. */
+async function refreshData(serial, olt) {
+  state.snapshot=await api('overview')
+  state.data=prepare(state.snapshot,state.olt)
+  state.failed=false
+  paint()
+  if (!dialog.open || state.detailRow?.serial!==serial || state.detailRow.olt_id!==olt || !$('#onu-details')) return
+  const row=state.data.onus.find(o=>o.serial===serial && o.olt_id===olt)
+  $('#onu-panel')?.replaceChildren()
+  if (!row || row.present===false) {
+    state.detailRow=null
+    $('.onu-actions')?.remove()
+    $('#onu-details').textContent='Esta ONU não está mais no inventário.'
+    return
+  }
+  state.detailRow=row
+  $('#dialog-title').textContent=row.name ? `${row.name} · ${row.serial}` : row.serial
+  render($('#onu-details'),onuDetails(row,state.rxPeriod))
+  await loadDetail(row)
 }
 async function loadOpticalSeries() {
   const key = state.chart.onu
@@ -508,7 +530,8 @@ async function perform(button) {
         panel.textContent='Lendo a ONU na OLT…'
         try {
           const found=await api('onu_live',{olt_id:onu.olt_id,serial:onu.serial,pon:onu.pon,onu_id:Number(onu.onu_id)})
-          render(panel,liveView(found))
+          await refreshData(onu.serial,onu.olt_id)
+          render($('#onu-panel'),liveView(found))
         } catch(e) { panel.textContent=e.message }
       } else { panel.replaceChildren(); await prepareOperation(onu,kind) }
       break

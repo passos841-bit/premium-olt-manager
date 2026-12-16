@@ -347,7 +347,7 @@ class Provisioning:
                     result = writer.execute(channel, plan, {p["pon"] for p in snapshot["ports"]}, record)
                 self._result(op_id, "verification", result)
                 state, message = "authorized", "ONU autorizada. Internet não verificada."
-                self.service.replacement.enroll(olt, plan, result.get("gpon_state", "unknown"))
+                self.service.replacement.enroll(olt, plan, result.get("gpon_state", "unknown"), result.get("onu_rx"))
             except writer.Refused as error:
                 state, message = "failed", str(error)
                 record("execução", "recusada sem alterações", error)

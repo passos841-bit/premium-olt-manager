@@ -21,6 +21,15 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.\-]{0,63}")
 _DESCRIPTION = re.compile(r"[A-Za-z0-9 _.\-]{1,128}")
 
 
+def _optical_fields(power):
+    """A amostra inteira da mesma leitura, ou a anterior marcada como desatualizada."""
+    if power.get("onu_rx") is None:
+        return dict(optical_stale=True)
+    at = now_iso()
+    sample = {k: power.get(k) for k in ("onu_rx", "onu_tx", "olt_rx", "olt_tx", "up_loss", "down_loss")}
+    return dict(sample, optical_at=at, rx_dbm=power["onu_rx"], rx_at=at, optical_stale=False)
+
+
 class Replacement:
     def __init__(self, service):
         self.service = service
@@ -246,8 +255,10 @@ class Replacement:
                 raise Conflict("O backup escolhido é de outro equipamento.")
         started = time.monotonic()
         try:
-            with self._tracked(olt, job, 5) as reader:
+            with self._tracked(olt, job, {"rename": 2, "reboot": 2, "remove": 1}.get(kind, 5)) as reader:
                 if source:
+                    if source["backup"].get("light"):
+                        raise writer.Refused("Esta operação não guardou configuração para restaurar.")
                     if source["backup"].get("definitive"):
                         raise writer.Refused("Exclusão definitiva não tem backup. Autorize como ONU nova.")
                     backup = dict(source["backup"])
@@ -257,6 +268,10 @@ class Replacement:
                                              "(ONU já configurada, ou ID ocupado por outra).")
                 elif kind == "remove":
                     backup = replacer.identity(reader, pon, onu_id, serial, ports)
+                    backup["name"] = next((o.get("name") for o in self.inventory.snapshot(oid)["onus"]
+                                           if o["serial"] == serial), None) or serial
+                elif kind in ("rename", "reboot"):
+                    backup = replacer.essentials(reader, pon, onu_id, serial, ports, kind)
                     backup["name"] = next((o.get("name") for o in self.inventory.snapshot(oid)["onus"]
                                            if o["serial"] == serial), None) or serial
                 else:
@@ -271,7 +286,8 @@ class Replacement:
         if kind == "reboot" and backup["gpon_state"] != "working":
             raise Conflict("A ONU não está working. O reinício por OMCI não chega até ela.")
         backup.update(kind=kind, params=params)
-        stored = source["backup"] if source else None if kind == "remove" else self._stored(oid, serial, backup)
+        light = backup.get("light")
+        stored = source["backup"] if source else None if kind == "remove" or light else self._stored(oid, serial, backup)
         backup["taken_at"] = stored["taken_at"] if stored else now_iso()
         op_id = uuid.uuid4().hex
         with self.db.transaction(write=True) as tx:
@@ -285,6 +301,9 @@ class Replacement:
         if kind == "remove":
             self._event(op_id, actor, "exclusão definitiva", "preparada",
                         f'{backup["name"]} · {serial} · {pon}:{onu_id}; sem backup')
+        elif light:
+            self._event(op_id, actor, "conferência da ONU", "serial, porta e ID conferidos",
+                        f'sem backup; leitura em {time.monotonic() - started:.0f} s')
         else:
             self._event(op_id, actor, "backup da ONU",
                         "reaproveitado: igual à configuração atual" if stored else "configuração individual salva",
@@ -338,7 +357,7 @@ class Replacement:
                        json.dumps(backup), replacer.digest(backup), actor, now_iso(), now_iso(), 0)
         self._event(op_id, actor, "autorização interrompida", "pendente de retomada")
 
-    def enroll(self, olt, plan, state):
+    def enroll(self, olt, plan, state, rx=None):
         """Grava a HGU confirmada na lista de autorizadas e a tira das não autorizadas."""
         snapshot = self.inventory.snapshot(olt["id"])
         sample = {k: plan[k] for k in ("serial", "pon", "onu_id", "model", "name", "description", "vlan",
@@ -346,13 +365,15 @@ class Replacement:
         sample.update(rack=next((p["rack"] for p in snapshot["ports"] if p["pon"] == plan["pon"]), 1),
                       admin="enable", state=state, last_state=state,
                       services=[dict(service_port=1, user_vlan=plan["user_vlan"], vlan=plan["vlan"])])
+        if rx is not None:
+            sample.update(rx_dbm=rx, rx_at=now_iso())
         self.inventory.register(olt["id"], sample)
         self.inventory.update_pending(olt["id"], [dict(pon=p["pon"], serial=p["serial"])
                                                   for p in snapshot["pending"] if p["serial"] != plan["serial"]])
 
     def _finish_authorization(self, olt, op, result, record):
         """Cadastro no banco e fim da pendência. Configuração aceita não é serviço comprovado."""
-        self.enroll(olt, op["backup"], result["gpon_state"])
+        self.enroll(olt, op["backup"], result["gpon_state"], result["onu_rx"])
         found = None
         try:
             with self.provisioning._reader(olt) as reader:
@@ -442,7 +463,7 @@ class Replacement:
                                  removal=removal, reboot=veip or kind == "reboot")
 
         sends = sum(len(lines) for phase, lines in plan.items() if phase != "deprovision" or removal)
-        checks = {"remove": 2, "reprovision": 5 if resume else 7, "restore": 5, "reboot": 2}.get(kind, 3)
+        checks = {"remove": 2, "reprovision": 5 if resume else 7, "restore": 5, "reboot": 2, "rename": 2}.get(kind, 3)
 
         def record(step, outcome, detail=""):
             self._event(op_id, actor, step, outcome, detail)
@@ -471,8 +492,9 @@ class Replacement:
                     else:
                         result = replacer.execute(channel, backup, ports, record, restore_only=restore)
                     # Cada conferência releu a porta e teria interrompido se outra ONU dela mudasse.
-                    self._result(op_id, "preservation", dict(preserved=result["neighbors"], changed=0, others=[],
-                                                             pon=op["pon"], at=now_iso()))
+                    if not (kind == "reboot" and backup.get("light")):  # reinício não relê a porta
+                        self._result(op_id, "preservation", dict(preserved=result["neighbors"], changed=0, others=[],
+                                                                 pon=op["pon"], at=now_iso()))
                 self._result(op_id, "verification", result)
                 final, message = "completed", self._success(kind, backup, result)
             except writer.Refused as error:
@@ -496,6 +518,9 @@ class Replacement:
                 self._state(op_id, stored, final)
         if final == "completed" and authorization:
             message = self._finish_authorization(olt, op, result, record)
+        if final in ("partial", "uncertain") and sent and kind in ("reprovision", "restore", "reboot"):
+            # O que estava na tela é de antes da intervenção: não apresentar como atual.
+            self.inventory.patch(op["olt_id"], op["serial"], state="unknown", optical_stale=True)
         self._result(op_id, "message", message)
         self.db.audit(actor, "maintenance." + final, f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]} {kind}')
         if final == "completed" and kind != "remove":
@@ -554,8 +579,8 @@ class Replacement:
         done = {"rename": "Nome e descrição alterados.", "speed": "Velocidade alterada.",
                 "reboot": "ONU reiniciada."}.get(kind, "Configuração original restaurada.")
         if kind in ("reprovision", "restore"):
-            rx = "sem leitura" if result["onu_rx"] is None else f'{result["onu_rx"]} dBm'
-            done += f' GPON {result["gpon_state"]}, OMCC {result["omcc"]}, Rx {rx}.'
+            rx = "sem leitura válida" if result["onu_rx"] is None else f'{result["onu_rx"]} dBm'
+            done += f' GPON {result["gpon_state"]}, OMCC {result["omcc"]}, ONU Rx {rx}.'
             if result["gpon_state"] != "working" and backup["gpon_state"] == "working":
                 done += " A ONU ainda não voltou a operar. Confira no local."
             return done + " Sem write: a OLT não grava isto na memória. Navegação NÃO confirmada: teste com o cliente."
@@ -565,14 +590,18 @@ class Replacement:
 
     def _reflect(self, op, kind, result):
         """Atualiza o inventário local sem esperar a próxima coleta."""
-        values = replacer.target(op["backup"])
-        lines = "\n".join([f'interface gpon-onu_{op["pon"]}:{op["onu_id"]}', *values["interface"]])
-        details = parsers.interface(lines, f'{op["pon"]}:{op["onu_id"]}')
-        fields = {k: details[k] for k in ("name", "description", "upload", "download", "vlan", "user_vlan")}
+        backup, fields = op["backup"], {}
+        if kind == "rename" and backup.get("light"):
+            fields = dict(backup["params"], config_at=now_iso())
+        elif not backup.get("light"):
+            values = replacer.target(backup)
+            lines = "\n".join([f'interface gpon-onu_{op["pon"]}:{op["onu_id"]}', *values["interface"]])
+            details = parsers.interface(lines, f'{op["pon"]}:{op["onu_id"]}')
+            fields = {k: details[k] for k in ("name", "description", "upload", "download", "vlan", "user_vlan")}
+            fields["config_at"] = now_iso()
         if result["gpon_state"] != "unknown":
-            fields["state"] = result["gpon_state"]
-        if result.get("onu_rx") is not None:
-            fields.update(rx_dbm=result["onu_rx"], rx_at=now_iso())
+            fields.update(state=result["gpon_state"], omcc=result["omcc"])
+            fields.update(_optical_fields(result.get("optical") or {}))
         self.inventory.patch(op["olt_id"], op["serial"], present=True, **fields)
 
     def _leave_pending(self, op):
@@ -603,8 +632,8 @@ class Replacement:
             except Exception:
                 raise Conflict("Leitura incompleta. Repita a consulta.") from None
         fields = {k: details[k] for k in ("name", "description", "upload", "download", "vlan", "user_vlan")}
-        fields.update(state=row.get("state", "unknown"), omcc=row.get("omcc", "unknown"))
-        self.inventory.patch(olt["id"], serial, **fields)
+        fields.update(state=row.get("state", "unknown"), omcc=row.get("omcc", "unknown"), config_at=now_iso())
+        self.inventory.patch(olt["id"], serial, **fields, **_optical_fields(power))
         self.db.audit(user["username"], "maintenance.consulted", f"{olt['id']} {index}")
         config = "\n".join([f"interface gpon-onu_{index}",
                             *(" " + x for x in replacer.block(raw_if, f"interface gpon-onu_{index}") or []),

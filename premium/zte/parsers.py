@@ -167,7 +167,7 @@ def rx_power(raw, expected):
         require(found or fields[0].upper() == "N/A")
         value = float(found[1]) if found else None
         # Valores fora da faixa física de um receptor GPON não são importados.
-        result[oid] = value if value is not None and -60 <= value <= 10 else None
+        result[oid] = _within(value, _RX_RANGE)
     return result
 
 
@@ -266,8 +266,18 @@ def omci(raw, index):
     return None
 
 
+# Faixas fisicamente possíveis num enlace GPON (dBm). Fora delas a leitura é descartada: a C300 já
+# devolveu ONU Rx +8.164 logo depois de um reprovisionamento.
+_RX_RANGE, _TX_RANGE = (-40.0, -3.0), (-10.0, 10.0)
+
+
+def _within(value, bounds):
+    return value if value is not None and bounds[0] <= value <= bounds[1] else None
+
+
 def optical(raw):
-    # Atenuação já calculada pela OLT. Manter dBm e dB em campos diferentes.
+    """`show pon power attenuation`: "up" traz OLT Rx e ONU Tx; "down", OLT Tx e ONU Rx (dBm).
+    A terceira coluna é atenuação (dB), não potência. Valor impossível fica ausente, nunca estimado."""
     number = r"([-+]?\d{1,3}(?:\.\d+)?)\s*\(?dbm\)?"
     result = {}
     for direction, left, right in (("up", "rx", "tx"), ("down", "tx", "rx")):
@@ -278,7 +288,12 @@ def optical(raw):
         if not match and re.search(r"(?i)\b(?:N/A|offline|no signal)\b", raw):
             return {}
         require(match)
-        result["olt_" + left], result["onu_" + right], result[direction + "_loss"] = map(float, match.groups())
+        olt, onu, loss = map(float, match.groups())
+        olt = _within(olt, _RX_RANGE if left == "rx" else _TX_RANGE)
+        onu = _within(onu, _RX_RANGE if right == "rx" else _TX_RANGE)
+        values = {"olt_" + left: olt, "onu_" + right: onu,
+                  direction + "_loss": loss if olt is not None and onu is not None and 0 <= loss <= 50 else None}
+        result.update((k, v) for k, v in values.items() if v is not None)
     return result
 
 

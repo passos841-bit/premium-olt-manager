@@ -131,3 +131,10 @@
 - Reprovisionar recusado com 63865 para e oferece o mesmo Recuperar VEIP (confirmação antes do reboot),
   sem nova desautorização nem novo cadastro.
 - Ao concluir: GPON, OMCC e Rx na mensagem, inventário atualizado na hora. Navegação não é declarada.
+
+## 1.5.0 • 16/12/2026 — pendências finais
+
+- Telas e janela da ONU atualizadas após cada operação, sem recarregar; medição antiga é marcada como tal.
+- Óptica: potência fora da faixa física (Rx -40 a -3 dBm, Tx -10 a +10 dBm) é descartada, não registrada.
+- Renomear e reiniciar leem só o necessário (2 leituras na prévia), sem backup.
+- Aviso antigo do reinício removido; "Configuração lida em" formatada.

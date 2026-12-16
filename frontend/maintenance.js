@@ -17,7 +17,7 @@ const effects = { reprovision:'A ONU é desautorizada, recadastrada e reconfigur
   restore:'A ONU é recadastrada no mesmo ID com a configuração do backup.',
   rename:'Altera apenas o cadastro. Não interrompe o cliente.',
   speed:'Troca os perfis de upload e download. Pode haver uma breve oscilação.',
-  reboot:'O cliente fica sem conexão até a ONU voltar. O reinício ainda não foi observado nesta OLT: se ela responder de forma inesperada, nada mais é enviado.' }
+  reboot:'O cliente fica sem conexão até a ONU voltar.' }
 const situations = { original:'Igual ao backup', removed:'ONU desautorizada', registered_empty:'Cadastrada, sem serviço',
   partial:'Serviço incompleto', foreign:'Outro equipamento ou configuração diferente' }
 
@@ -64,11 +64,11 @@ export function replacementView(op) {
     {deprovision:'Desautorização',register:'Cadastro',service:'Serviço',change:'Comandos'}[phase]}</h4><pre class="${phase==='deprovision'?'danger':''}">${lines.join('\n')}</pre>`)
   return html`<div class="preview replace"><div class="section-head"><h3>${kinds[op.kind]} · ${b.name} · ${b.serial} · ${b.pon}:${b.onu_id}</h3>${stateBadge(op.state)}</div>
     <p class="info">${effects[op.kind]}</p>
-    ${b.definitive ? null : html`<dl class="facts">${[['Modelo',b.model],['VLAN',`${b.vlan} (user ${b.user_vlan})`],['Upload',b.upload],['Download',b.download],
+    ${b.definitive || b.light ? null : html`<dl class="facts">${[['Modelo',b.model],['VLAN',`${b.vlan} (user ${b.user_vlan})`],['Upload',b.upload],['Download',b.download],
       ['Estado no backup',b.gpon_state],['Rx no backup',Number.isFinite(b.onu_rx)?`${number(b.onu_rx)} dBm`:'—']]
       .map(([k,v])=>html`<div><small>${k}</small><strong>${v}</strong></div>`)}</dl>`}
     ${op.result.message ? html`<p class="${op.state==='completed'?'info':'warnings'}">${op.result.message}</p>` : null}
-    ${b.definitive ? html`<pre class="danger">${op.commands.deprovision.join('\n')}</pre>` : html`<details><summary>Backup da configuração (${date(b.taken_at)}) e comandos</summary>
+    ${b.definitive ? html`<pre class="danger">${op.commands.deprovision.join('\n')}</pre>` : b.light ? html`<pre>${op.commands.change.join('\n')}</pre>` : html`<details><summary>Backup da configuração (${date(b.taken_at)}) e comandos</summary>
       <pre>${[b.registration,`interface gpon-onu_${b.pon}:${b.onu_id}`,...b.interface.map(l=>' '+l),`pon-onu-mng gpon-onu_${b.pon}:${b.onu_id}`,...b.omci.map(l=>' '+l)].join('\n')}</pre>
       ${steps}<p class="sub">Sem <code>write</code>. Outra ONU da porta mudando durante a operação interrompe tudo.</p></details>`}
     ${op.recoverable ? veipPanel(op, runnable) : null}
@@ -79,7 +79,7 @@ export function replacementView(op) {
       ${error}<footer class="form-footer">${open ? null : html`<button type="button" data-action="replace-cancel">Cancelar</button>`}
         <button type="submit" class="primary">${icon('check',17)}${open?'Retomar':b.definitive?'Excluir definitivamente':kinds[op.kind]}</button></footer></form>`
       : html`<p class="info">${icon('lock',16)} Sistema em modo somente leitura.</p>` : null}
-    ${done && op.state==='completed' ? html`<p class="info">GPON ${done.gpon_state}. Rx ${Number.isFinite(done.onu_rx)?`${number(done.onu_rx)} dBm`:'sem leitura'}.</p>` : null}
+    ${done && op.state==='completed' && done.gpon_state!=='unknown' ? html`<p class="info">Leitura ao fim da operação (${date(op.updated_at)}): GPON ${done.gpon_state}, ONU Rx ${done.onu_rx>-3 ? 'inválida (descartada)' : Number.isFinite(done.onu_rx)?`${number(done.onu_rx)} dBm`:'sem leitura'}.</p>` : null}
     ${op.result.preservation ? op.result.preservation.changed
       ? html`<p class="warnings">Atenção: ${op.result.preservation.changed} alteração(ões) fora do alvo: ${op.result.preservation.others.join(', ')}.</p>`
       : html`<p class="info">Demais ONUs da porta ${b.pon}: ${op.result.preservation.preserved} cadastros sem alteração.</p>` : null}
@@ -111,7 +111,7 @@ function veipPanel(op, runnable) {
       ${error}<footer class="form-footer"><button type="submit" class="primary">${icon('power',17)}Recuperar VEIP</button></footer></form>` : null}`
 }
 
-const jobKinds = { backup:'Lendo a configuração desta ONU', confirm:'Conferindo na OLT antes de confirmar', check:'Conferindo a situação na OLT',
+const jobKinds = { backup:'Conferindo a ONU na OLT', confirm:'Conferindo na OLT antes de confirmar', check:'Conferindo a situação na OLT',
   execute:'Executando na OLT. Não desligue a ONU', authorize:'Autorizando a ONU' }
 
 /** @param {ReplaceJob} job */

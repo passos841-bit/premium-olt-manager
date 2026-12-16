@@ -180,7 +180,7 @@ class SimulatedChannel(SimulatedOLT):
             self._register(self._target[1].removeprefix("gpon-olt_"), int(words[1]), words[3], words[5])
         elif self._target and self._target[0] == "interface":
             self._append(f"show running-config interface {self._target[1]}", f"interface {self._target[1]}", command)
-        elif self._target:
+        elif self._target and command != "reboot":  # reiniciar é uma ação, não vira configuração
             self._append(f"show onu running config {self._target[1]}", f"pon-onu-mng {self._target[1]}", command)
 
     def _remove(self, pon, onu_id):
