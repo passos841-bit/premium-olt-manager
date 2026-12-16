@@ -385,6 +385,25 @@ class Wire(TestCase):
         self.assertEqual([r for r in rows if writegate.permitted(*r)], [])
         self.assertTrue(writegate.permitted(*LAB))
 
+    def test_only_the_known_banner_is_accepted_and_only_on_configure_terminal(self):
+        banner = "Enter configuration commands, one per line.  End with CNTL/Z."
+        self.assertTrue(writer._accepted("configure terminal", banner))
+        for command, output in (("no onu 7", banner), ("configure terminal", banner + "\n%Code 1: x"),
+                                ("configure terminal", "Are you sure? [yes/no]")):
+            self.assertFalse(writer._accepted(command, output), output)
+
+    def test_full_reprovisioning_when_the_olt_prints_the_banner(self):
+        send = channel.ControlledChannel.send
+
+        def talkative(line, command):
+            output, prompt = send(line, command)
+            if command == "configure terminal":
+                output = "Enter configuration commands, one per line.  End with CNTL/Z."
+            return output, prompt
+
+        with mock.patch.object(channel.ControlledChannel, "send", talkative):
+            self.assertEqual(self.replace()["state"], "completed")
+
     def test_unexpected_answer_is_kept_for_diagnosis(self):
         self.set(faults={8: "error"})
         done = self.replace()

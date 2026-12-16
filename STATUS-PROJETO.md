@@ -335,3 +335,13 @@ READ_ONLY=true. Na OLT, somente leituras. Nenhuma escrita, desautorização ou r
 **Não testado.** Os comandos de ativação na implantação real (não executados de propósito). C300 em modo de configuração.
 
 **Retomada.** ROTEIRO-TESTE-COPA1.md; aguardar aprovação de data e hora da execução.
+
+## Fase 24 • Preparação operacional • 16/12/2026 17:39 UTC
+
+READ_ONLY=true. Escrita não ativada; nenhuma desautorização. Aguarda confirmação final do administrador.
+
+**Correção antes do teste.** O fluxo aceitava só resposta vazia ou [Successful]; a CLI ZTE costuma imprimir um aviso em `configure terminal`, o que pararia o teste no primeiro comando. Aceito exatamente esse aviso, só nesse comando. Formato ainda não observado nesta OLT.
+
+**Verificado.** 223 testes Python (47 PostgreSQL ignorados; a mudança não toca o banco). Publicado e healthy. Backup do banco 20261216T173926. copa.1: 9 linhas, veip-v1, working, Rx -17,47 dBm; 24 comandos iguais ao roteiro; restauração igual ao manual. Configuração igual à referência da Fase 22 (alvo e restante; 279 cadastros). Estados ao vivo: 230 working, 30 DyingGasp, 19 LOS (anteriores ao teste). Porta 1/8/16: ID 2 DyingGasp; 4 a 7 working. Sem ONU pendente, operação aberta, liberação ou variável de escrita. Evidências em backups/fase24/.
+
+**Só o administrador verifica.** Acesso manual à OLT, cópia da configuração do dia, roteiro fora do servidor, SmartOLT, ReceitaNet, ONU acessível, ninguém operando.
