@@ -43,7 +43,8 @@ export function replacementView(op) {
     <h4>Backup da configuração original (${date(b.taken_at)})</h4>
     <pre>${[b.registration,`interface gpon-onu_${b.pon}:${b.onu_id}`,...b.interface.map(l=>' '+l),`pon-onu-mng gpon-onu_${b.pon}:${b.onu_id}`,...b.omci.map(l=>' '+l)].join('\n')}</pre>
     <h4>1. Desautorização</h4><pre class="danger">${op.commands.deprovision.join('\n')}</pre>
-    <h4>2. Plano de restauração</h4><pre>${restore.join('\n')}</pre>
+    <h4>2. Descoberta</h4><p class="sub">A mesma execução espera o serial reaparecer como pendente na porta ${b.pon} (até 2 minutos) antes de recadastrar.</p>
+    <h4>3. Reautorização</h4><pre>${restore.join('\n')}</pre>
     <p class="sub">Sem <code>write</code>. Outra ONU da porta mudando durante a operação interrompe tudo.</p>
     ${confirm ? html`<form id="replace-approve-form" method="post" class="confirm">
       <h4>${open ? 'Confirmar retomada da restauração' : 'Confirmação administrativa'}</h4><div class="fields">
@@ -59,9 +60,12 @@ export function replacementView(op) {
       ${op.released ? null : html`<pre>docker compose exec panel python -m premium release ${op.op_id}</pre>`}
       <footer class="form-footer"><button type="button" data-action="replace-cancel">Cancelar</button>
         <button type="button" data-action="replace-open">Atualizar</button>
-        ${op.executable ? html`<button type="button" class="primary" data-action="replace-run">Executar no simulador</button>`
+        ${op.executable ? html`<button type="button" class="primary" data-action="replace-run">${op.simulated ? 'Executar no simulador' : 'Desautorizar e reautorizar'}</button>`
           : html`<p class="info">${icon('lock',16)} Execução bloqueada por READ_ONLY=true.</p>`}</footer></div>` : null}
     ${done && op.state==='completed' ? html`<p class="info">Configuração igual ao backup. GPON ${done.gpon_state}. Rx ${Number.isFinite(done.onu_rx)?`${number(done.onu_rx)} dBm`:'sem leitura'}. Internet do cliente não verificada.</p>` : null}
+    ${op.result.preservation ? op.result.preservation.changed
+      ? html`<p class="warnings">Atenção: ${op.result.preservation.changed} alteração(ões) fora do alvo: ${op.result.preservation.others.join(', ')}.</p>`
+      : html`<p class="info">Demais ONUs: ${op.result.preservation.preserved} cadastros sem alteração (${date(op.result.preservation.at)}).</p>` : null}
     ${op.result.reconciliation ? html`<p class="info">Última leitura: ${situations[op.result.reconciliation.situation] ?? op.result.reconciliation.situation} (${date(op.result.reconciliation.at)}).</p>` : null}
     ${['completed','partial','uncertain'].includes(op.state) ? html`<button type="button" data-action="replace-check">Conferir por leitura</button>` : null}
     ${open ? html`<p class="warnings">O cliente pode estar sem conexão. Nada é repetido automaticamente.</p>` : null}

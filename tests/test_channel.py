@@ -224,6 +224,51 @@ class Wire(TestCase):
         with mock.patch.dict(os.environ, {"PREMIUM_WRITE_TARGET": "TEST00000001,1/8/1,1"}):
             return flow.execute(ADMIN, op["op_id"])
 
+    def test_discovery_and_proof_that_the_others_did_not_change(self):
+        done = self.replace()
+        steps = [(e["step"], e["outcome"]) for e in done["events"]]
+        self.assertLess(steps.index(("conferência da desautorização", "confirmada")),
+                        steps.index(("descoberta", "ONU encontrada")))
+        self.assertLess(steps.index(("descoberta", "ONU encontrada")),
+                        steps.index(("conferência do cadastro", "confirmada")))
+        self.assertEqual(done["result"]["preservation"]["others"], [])
+        self.assertEqual(done["result"]["preservation"]["preserved"], len(self.ids()) + len(self.ids("1/8/1")) - 1)
+        self.assertNotIn("fingerprint", done["result"])
+
+    def test_not_discovered_or_on_another_port_stops_then_recovery_restores(self):
+        pending = replacer.parsers.pending
+        for answer, word in ((lambda raw: [], "não encontrada"),
+                             (lambda raw: [dict(pon="1/8/3", serial=TARGET)], "porta diferente")):
+            with self.subTest(word=word):
+                self.setUp()
+                op = self.approved()
+                self.svc.release(op["op_id"], op["serial"])
+                with mock.patch.object(replacer.parsers, "pending", answer), \
+                        mock.patch.object(replacer.execute, "__kwdefaults__",
+                                          dict(restore_only=False, sleep=lambda s: None)):
+                    done = self.svc.replacement.execute(ADMIN, op["op_id"])
+                self.assertEqual(done["state"], "partial", done["result"])
+                self.assertIn(("descoberta", word), [(e["step"], e["outcome"]) for e in done["events"]])
+                self.assertNotIn(7, self.ids())
+                self.assertFalse(any(c.startswith("onu 7 ") for c in self.fake_state()["received"]))
+                restored = self.replace(self.confirm(self.svc.replacement.get(done["op_id"])))
+                self.assertEqual(restored["state"], "completed", restored["result"])
+                self.assertEqual(restored["result"]["preservation"]["others"], [])
+
+    def test_change_outside_the_target_keeps_the_operation_open(self):
+        take, calls = fingerprint.take, []
+
+        def disturbed(raw):
+            calls.append(1)
+            return take(raw if len(calls) == 1 else raw + "\nsnmp-server outra")
+
+        op = self.approved()
+        with mock.patch.object(fingerprint, "take", disturbed):
+            done = self.replace(op)
+        self.assertEqual(done["state"], "uncertain")
+        self.assertEqual(done["result"]["preservation"]["others"], ["global"])
+        self.assertIn("Não envie nada", done["result"]["message"])
+
     def test_only_the_server_target_can_be_written(self):
         op = self.approved()
         self.svc.release(op["op_id"], op["serial"])
@@ -329,7 +374,8 @@ pon-onu-mng gpon-onu_1/8/2:8
         before = fingerprint.take(self.CONFIG)
         self.assertNotIn("vizinho-secreto", json.dumps(before))
         result = lambda text: fingerprint.compare(before, fingerprint.take(text), "1/8/2", 7)
-        self.assertEqual(result(self.CONFIG), dict(target=[], others=[]))
+        self.assertEqual(result(self.CONFIG), dict(target=[], others=[], preserved=1))
+        self.assertEqual(result(self.CONFIG.replace("no shutdown", "shutdown"))["others"], ["interface gpon-olt_1/8/2"])
         changed = result(self.CONFIG.replace("name a", "name b"))
         self.assertEqual((changed["target"], changed["others"]), (["interface gpon-onu_1/8/2:7"], []))
         for old, new in (("name vizinho-secreto", "name outro"), ("sn TEST00000008", "sn TEST00000009"),

@@ -311,3 +311,15 @@ READ_ONLY=true. Na OLT, somente leituras. Nenhuma escrita, desautorização ou r
 **Pendente do administrador.** Condições do ROTEIRO-TESTE-COPA1.md; autorizar a fase de habilitação.
 
 **Retomada.** `cd /root/premium-olt-manager && python3 -m unittest discover -v`; ler ROTEIRO-TESTE-COPA1.md.
+
+## Fase 22, continuação • descoberta e prova de preservação pelo painel • 16/12/2026
+
+**Informado pelo administrador.** copa.1 (MSTC0000A001, 1/8/16, ID 7) reservada para os testes reais, pode ficar fora do ar. Não é autorização de execução. READ_ONLY=true.
+
+**Feito.** A execução do reprovisionamento ganhou: espera da ONU como pendente na própria porta antes de recadastrar; impressão digital antes e depois, com o resultado na tela e na conferência por leitura; botão com nome real fora do laboratório. Alterações em linhas de porta que não são cadastro agora contam como fora do alvo. Simulador corrigido: punha cadastros depois do "!".
+
+**Evidências.** 215 testes Python (47 PostgreSQL ignorados); 106 de 106 no PostgreSQL isolado; 16 frontend; browser.cjs. Produção publicada; na OLT só leituras; impressão digital de referência refeita (279 cadastros, 575 blocos) e estável; backup da copa.1 às 16:02 UTC, 9 linhas, 24 comandos.
+
+**Não comprovado.** Formato real de ONU pendente em `show gpon onu uncfg`; modo de configuração; SmartOLT e ReceitaNet.
+
+**Falta.** Administrador revisar ROTEIRO-TESTE-COPA1.md e autorizar a habilitação e a execução.

@@ -68,7 +68,7 @@ export type Operation = OperationSummary & {
   plan:Plan; commands_hash:string; warnings:string[]; executable:boolean; released:boolean; release_until:number | null
   register_commands:string[]; service_commands:string[]
   events:{seq:number; at:string; actor:string; step:string; outcome:string; detail:string}[]
-  result:{message?:string; verification?:Verification; reconciliation?:Verification; internet_attested?:{by:string; at:string; note:string}}
+  result:{message?:string; verification?:Verification; preservation?:{preserved:number; others:string[]; changed:number; at:string}; reconciliation?:Verification; internet_attested?:{by:string; at:string; note:string}}
 }
 export type Scoped<T> = T & {olt_id:string}
 export type Overview = {
@@ -91,8 +91,8 @@ export type Replacement = ReplacementSummary & {
   commands_hash:string; commands:Record<'deprovision' | 'register' | 'service',string[]>
   backup:{serial:string; pon:string; onu_id:number; model:string; name:string; template:TemplateId; vlan:number; user_vlan:number
     upload:string; download:string; registration:string; interface:string[]; omci:string[]; gpon_state:string; onu_rx:number | null; taken_at:string}
-  released:boolean; release_until:number | null; executable:boolean
-  result:{message?:string; verification?:{gpon_state:string; onu_rx:number | null}; reconciliation?:{situation:string; at:string}}
+  released:boolean; release_until:number | null; executable:boolean; simulated:boolean
+  result:{message?:string; verification?:{gpon_state:string; onu_rx:number | null}; preservation?:{preserved:number; others:string[]; changed:number; at:string}; reconciliation?:{situation:string; at:string}}
   events:{seq:number; at:string; actor:string; step:string; outcome:string; detail:string}[]
 }
 export type ReplaceJob = {job_id:string; kind:'backup' | 'confirm' | 'check' | 'execute' | 'authorize'; olt_id:string; state:'running' | 'done' | 'failed'

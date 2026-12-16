@@ -35,7 +35,8 @@ def blocks(running):
     found = {"global": []}
     for head, text in _walk(running):
         lines = found.setdefault(head or "global", [])
-        if text:
+        port = head is not None and head.startswith("interface gpon-olt_")
+        if text and not (port and re.match(r"onu \d+ ", text)):
             lines.append(text)
     return {k: hashlib.sha256("\n".join(sorted(v)).encode()).hexdigest() for k, v in found.items()}
 
@@ -61,8 +62,8 @@ def compare(before, after, pon, onu_id):
     changed = lambda a, b: sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
     blocks_changed = changed(before["blocks"], after["blocks"])
     registrations = changed(before["registrations"], after["registrations"])
-    # O bloco da porta muda junto com o cadastro do alvo: julgado linha a linha em `registrations`.
-    others = [k for k in blocks_changed if k not in target and k != f"interface gpon-olt_{pon}"]
+    others = [k for k in blocks_changed if k not in target]
     others += [f"cadastro {k}" for k in registrations if k != index]
     return dict(target=[k for k in blocks_changed if k in target] + [k for k in registrations if k == index],
-                others=others)
+                others=others, preserved=sum(k != index and before["registrations"].get(k) == v
+                                             for k, v in after["registrations"].items()))

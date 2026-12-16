@@ -73,3 +73,5 @@ PREMIUM_TEST_POSTGRES_URL=... python3 -m unittest tests.test_db_pg tests.test_re
 ## Fase 22
 
 Alvo do servidor (outro equipamento recusado), READ_ONLY=false sozinho não abre, resposta inesperada guardada, impressão digital (mudança no alvo × fora dele, quebra de linha, carimbo de hora), paginador com indentação preservada.
+
+Descoberta ausente ou em outra porta interrompe e a retomada restaura; mudança fora do alvo mantém a operação aberta.

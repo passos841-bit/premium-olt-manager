@@ -20,6 +20,7 @@ _SERVICE = re.compile(r"(?i)^(tcont|gemport|service-port|service|switchport-bind
                       r"vlan-filter|vlan|dhcp-ip|wan-ip|wan|pppoe|ip-host|tr069-mgmt|security-mgmt)\b")
 _LABEL = re.compile(r"^(name|description)\b")
 ONLINE_TRIES, ONLINE_WAIT = 12, 10.0
+DISCOVERY_TRIES, DISCOVERY_WAIT = 12, 10.0
 
 
 def block(raw, head):
@@ -222,6 +223,33 @@ def _missing(backup, now):
     return ["configure terminal", *lines, "end"]
 
 
+def _discover(channel, backup, record, sleep):
+    """Depois de desautorizada, a ONU tem de reaparecer como pendente na própria porta.
+
+    Se não reaparecer, para: pode estar desligada, sem sinal, ou a OLT responder num formato que
+    ainda não foi observado. A retomada recadastra sem exigir esta etapa.
+    """
+    readable = False
+    for attempt in range(DISCOVERY_TRIES):
+        try:
+            found = [r["pon"] for r in parsers.pending(channel.read("show gpon onu uncfg"))
+                     if r["serial"] == backup["serial"]]
+            readable = True
+        except Exception:
+            found = []
+        if found == [backup["pon"]]:
+            record("descoberta", "ONU encontrada", f'pendente na porta {backup["pon"]}')
+            return
+        if found:
+            record("descoberta", "porta diferente", ", ".join(found))
+            raise Aborted("A ONU apareceu em outra porta. Nada mais foi enviado.", uncertain=False)
+        if attempt + 1 < DISCOVERY_TRIES:
+            sleep(DISCOVERY_WAIT)
+    record("descoberta", "não encontrada" if readable else "leitura falhou", "")
+    raise Aborted("A ONU não apareceu como pendente. Confira energia e fibra e retome para restaurar.",
+                  uncertain=not readable)
+
+
 def execute(channel, backup, ports, record, *, restore_only=False, sleep=time.sleep):
     """Desautoriza e restaura. `restore_only` retoma uma falha enviando apenas o que falta."""
     writer.require_writer(channel)
@@ -250,6 +278,7 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=time.sl
             raise Refused("A desautorização não foi aplicada. A ONU continua como estava.")
         _expect(channel, backup, ports, baseline, "removed", record, "conferência da desautorização")
         situation = "removed"
+        _discover(channel, backup, record, sleep)
     elif situation == "foreign":
         raise Refused("A posição tem outro equipamento ou outra configuração. Restaure manualmente.")
     else:

@@ -72,3 +72,7 @@
 - Corrigida a limpeza do paginador do driver de leitura, que apagava a indentação de linhas em respostas longas.
 - Escrita exige também `PREMIUM_WRITE_TARGET`; comando `fingerprint`; consumo e recusa de liberação nos eventos; resposta inesperada registrada.
 - CLAUDE.md documenta os dois canais; roteiro `ROTEIRO-TESTE-COPA1.md`.
+
+## 0.6.2 • 16/12/2026
+
+- Reprovisionamento: etapa de descoberta antes de recadastrar e comprovação automática de que o restante da configuração não mudou.

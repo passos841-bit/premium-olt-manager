@@ -93,7 +93,8 @@ class FlowCases:
             op = self.ready()
             channel = self.channel()
             port = 1 if "onu 1 " in line else 7  # o serial duplicado aparece em outra porta
-            channel.responses[f"show running-config interface gpon-olt_1/8/{port}"] += line
+            key = f"show running-config interface gpon-olt_1/8/{port}"
+            channel.responses[key] = channel.responses[key].rstrip().removesuffix("!") + line + "!"
             done = self.flow.execute(self.admin, op["op_id"])
             self.assertEqual((done["state"], channel.sent), ("failed", []), done["result"])
 

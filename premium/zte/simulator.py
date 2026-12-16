@@ -45,8 +45,9 @@ gpon-onu_1/8/1:1 TEST00000001 unknown""",
             (52, "MSTC0000A003", -24.430, 1.917, 26.347, 6.660, -18.478, 25.138),
         ]:
             index = f"gpon-onu_1/8/1:{oid}"
-            self.responses["show running-config interface gpon-olt_1/8/1"] += (
-                f" onu {oid} type HGU-MITRA/ASKY sn {sn}\n")
+            port = "show running-config interface gpon-olt_1/8/1"
+            body = self.responses[port].rstrip().removesuffix("!").rstrip()
+            self.responses[port] = f"{body}\n  onu {oid} type HGU-MITRA/ASKY sn {sn}\n!"
             self.responses["show gpon onu baseinfo gpon-olt_1/8/1"] += (
                 f"{index} HGU-MITRA/ASKY sn SN:{sn} ready\n")
             self.responses["show gpon onu state gpon-olt_1/8/1"] += (
@@ -103,6 +104,10 @@ class SimulatedChannel(SimulatedOLT):
             return f"interface {index}\n!"
         if command not in self.responses and command.startswith("show onu running config gpon-onu_"):
             raise KeyError(command)  # ONU sem serviço: a leitura não devolve bloco OMCI
+        if command == "show running-config":
+            return "\n".join([self.responses[command].removesuffix("end").rstrip()] + [
+                self.responses[k] for k in sorted(self.responses)
+                if k.startswith(("show running-config interface ", "show onu running config "))] + ["end"])
         return self.responses[command]
 
     def send(self, command):
@@ -185,7 +190,8 @@ class SimulatedChannel(SimulatedOLT):
         index = f"gpon-onu_{pon}:{onu_id}"
         config = f"show running-config interface {port}"
         # As respostas reais terminam sem quebra de linha.
-        self.responses[config] = self.responses[config].rstrip("\n") + f"\n onu {onu_id} type {model} sn {serial}\n"
+        body = self.responses[config].rstrip().removesuffix("!").rstrip()
+        self.responses[config] = f"{body}\n  onu {onu_id} type {model} sn {serial}\n!"
         self.responses[f"show gpon onu baseinfo {port}"] += f"{index} {model} sn SN:{serial} ready\n"
         states = self.responses[f"show gpon onu state {port}"]
         rows = [line for line in states.splitlines() if not line.startswith("ONU Number")]

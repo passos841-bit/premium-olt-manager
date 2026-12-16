@@ -11,6 +11,7 @@ from contextlib import contextmanager
 
 from .db import Conflict, DatabaseError, now_iso
 from .provisioning import OPEN as PROVISION_OPEN, Blocked, _NOTE, _OP
+from . import fingerprint
 from .zte import channel as controlled, replacer, writer
 
 TTL = 600
@@ -93,7 +94,8 @@ class Replacement:
                             op_id)
         until = (self.service.releases.until("replace", op)
                  if op["state"] in ("approved", "recovery") else None)
-        return dict(op, events=events, commands=replacer.commands(op["backup"]), released=bool(until),
+        op["result"].pop("fingerprint", None)  # só hashes, de uso interno
+        return dict(op, simulated=self.service.simulated, events=events, commands=replacer.commands(op["backup"]), released=bool(until),
                     release_until=until, executable=self.provisioning.writable())
 
     def _request(self, data):
@@ -310,12 +312,22 @@ class Replacement:
                     sent = channel.sent
                     if self.service.simulated:
                         sent.clear()
+                    before = op["result"].get("fingerprint")
+                    if not before:  # a primeira, anterior a qualquer envio, vale também nas retomadas
+                        before = fingerprint.take(channel.read("show running-config"))
+                        self._result(op_id, "fingerprint", before)
+                        record("impressão digital", "gravada", f'{len(before["registrations"])} cadastros')
                     result = replacer.execute(channel, backup, ports, record, restore_only=restore)
+                    preserved = self._preservation(op, before, channel, record)
                 self._result(op_id, "verification", result)
                 final = "completed"
                 message = "Configuração original restaurada. Internet não verificada."
                 if backup["gpon_state"] == "working" and result["gpon_state"] != "working":
                     message = "Configuração restaurada, mas a ONU ainda não voltou a operar. Confira no local."
+                if not preserved:
+                    final = "uncertain"
+                    message = ("Configuração do alvo restaurada, mas não foi possível comprovar que o restante "
+                               "ficou igual. Não envie nada antes de conferir.")
             except writer.Refused as error:
                 # Numa retomada, recusar não devolve o cliente: a pendência continua.
                 final, message = "partial" if restore else "failed", str(error)
@@ -346,6 +358,20 @@ class Replacement:
         return self.jobs.start("check", op["olt_id"], ("check", op_id, user["username"]),
                                lambda job: self.check(user, op_id, job)["op_id"])
 
+    def _preservation(self, op, before, reader, record):
+        """Compara todo o restante da OLT com a impressão digital anterior à operação."""
+        try:
+            after = fingerprint.take(reader.read("show running-config"))
+        except Exception:
+            record("demais ONUs", "não conferidas", "falha ao reler a configuração")
+            return False
+        found = fingerprint.compare(before, after, op["pon"], op["onu_id"])
+        self._result(op["op_id"], "preservation", dict(preserved=found["preserved"], others=found["others"][:20],
+                                                       changed=len(found["others"]), at=now_iso()))
+        record("demais ONUs", "alteração fora do alvo" if found["others"] else "sem alteração",
+               ", ".join(found["others"][:5]) if found["others"] else f'{found["preserved"]} cadastros iguais')
+        return not found["others"]
+
     def check(self, user, op_id, job=None):
         op = self._checkable(op_id)
         olt = self.service.lookup(op["olt_id"])
@@ -355,6 +381,9 @@ class Replacement:
                 now = replacer.observe(reader, op["backup"], ports, tolerate=True)
             except Exception:
                 raise Conflict("Leitura incompleta. Repita a consulta.") from None
+            if op["result"].get("fingerprint"):
+                self._preservation(op, op["result"]["fingerprint"], reader,
+                                   lambda *a: self._event(op_id, user["username"], *a))
         self._result(op_id, "reconciliation", dict(situation=now["situation"], at=now_iso()))
         self._event(op_id, user["username"], "verificação por leitura", now["situation"])
         return self.get(op_id)

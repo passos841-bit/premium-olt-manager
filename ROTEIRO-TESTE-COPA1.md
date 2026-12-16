@@ -2,6 +2,8 @@
 
 **Situação: preparado, NÃO autorizado.** Nada deste roteiro foi executado.
 
+**Informado pelo administrador em 16/12/2026:** a copa.1 foi reservada para os testes reais; a conexão dela pode ser interrompida. Isso escolhe o alvo, mas não autoriza executar.
+
 ## Alvo
 | Campo | Valor (lido em 16/12/2026 14:09 UTC) |
 |---|---|
@@ -12,43 +14,55 @@
 | Estado / Rx | working / entre -17,50 e -17,57 dBm |
 | Vizinhas na porta | ID 2 (já em DyingGasp), 4, 5, 6 |
 
-O teste desautoriza e reautoriza a mesma ONU: tudo que depende dela fica sem serviço durante a janela e, se a restauração falhar, até a correção manual.
+O teste desautoriza, redescobre e reautoriza a mesma ONU. As outras 278 têm de terminar exatamente como começaram.
 
 ## Condições para iniciar (todas)
-1. Autorização escrita do administrador para esta ONU, data e hora.
-2. Saber quem usa a copa.1, com o responsável avisado. Recomendação mantida: se houver uma ONU de teste própria, fazer nela primeiro.
-3. Pessoa no local, com a ONU ligada e acesso ao equipamento atrás dela. PPPoE e Wi-Fi anotados.
-4. Acesso de terminal à OLT testado por quem fará o plano manual, independente do painel.
-5. Cópia da configuração da OLT feita no dia e guardada fora dela.
-6. Roteiro manual (`backups/fase19/onu-MSTC0000A001.txt`) copiado para fora do servidor. Conferido em 16/12: os comandos de restauração são iguais aos do backup atual.
-7. **SmartOLT:** conferir o registro da ONU (serial, porta, ID, perfis, VLAN) e anotar. Ninguém operando no SmartOLT ou no terminal na janela. Não usar no SmartOLT "resync", "apagar" ou "autorizar" para esta ONU durante o teste.
-8. **ReceitaNet:** confirmar se há cadastro/contrato ligado à copa.1 e se alguma automação (bloqueio, liberação, provisionamento) age sobre ela durante a janela; suspender se houver.
-9. Decisão sobre `write`: o painel não envia. Ninguém deve executar `write` na OLT enquanto a ONU estiver removida.
-10. Fase de habilitação concluída e revisada (abaixo).
-11. Sem alarmes na porta 1/8/16 e nenhuma ONU pendente em `show gpon onu uncfg`.
+1. Revisão deste roteiro concluída e aprovação escrita da execução, com data e hora.
+2. ONU ligada e com fibra, e alguém que possa olhar ou religar o equipamento.
+3. Acesso de terminal à OLT testado por quem fará o plano manual, independente do painel.
+4. Cópia da configuração da OLT feita no dia e guardada fora dela.
+5. Roteiro manual (`backups/fase19/onu-MSTC0000A001.txt`) copiado para fora do servidor; comandos de restauração iguais aos do backup atual.
+6. **SmartOLT:** anotar o registro da ONU. Ninguém operando no SmartOLT ou no terminal na janela; nela não usar "resync", "apagar" ou "autorizar". Atenção: com a ONU desautorizada o SmartOLT pode listá-la como pendente; não autorizar por lá.
+7. **ReceitaNet:** confirmar se há cadastro ou automação ligada à copa.1; suspender se houver.
+8. Ninguém executa `write` na OLT enquanto a ONU estiver removida (o painel não envia).
+9. Sem alarmes na porta 1/8/16 e nenhuma ONU pendente em `show gpon onu uncfg`.
+10. Fase de habilitação concluída (abaixo).
 
-## Habilitação (fase própria; hoje não é possível)
-- `premium/settings.py` recusa `READ_ONLY=false`: alterar para aceitar somente junto de um alvo.
+## Habilitação (ainda não feita; hoje o painel não permite executar)
+- `premium/settings.py` recusa `READ_ONLY=false`: passar a aceitar somente junto de um alvo.
 - `compose.yaml` não repassa `PREMIUM_WRITE_TARGET`: incluir.
-- Trocar o rótulo "Executar no simulador" quando não for laboratório.
 - Publicar com `READ_ONLY=false` e `PREMIUM_WRITE_TARGET=MSTC0000A001,1/8/16,7`.
-- Ao terminar, com sucesso ou não: voltar a `READ_ONLY=true`, remover o alvo, publicar e conferir. Só manter aberto enquanto houver recuperação pendente.
+- Ao terminar, com sucesso ou não: voltar a `READ_ONLY=true`, remover o alvo, publicar e conferir. Manter aberto somente enquanto houver recuperação pendente.
 
-## Execução (cerca de 20 minutos)
-Todos os comandos no servidor, em `/root/premium-olt-manager`.
+## Execução pelo painel
+Menu **Manutenção**. Um único passo fora do painel: a liberação, no servidor, de propósito.
 
-1. `docker compose ps` — três serviços healthy. Backup do banco: `docker compose exec backup python -m premium backup`.
-2. Impressão digital de antes (não recriar o container até comparar):
-   `docker compose exec panel python -m premium fingerprint /tmp/antes.json` — conferir **279 cadastros** (ou o total atual do painel).
-3. Painel, Manutenção: "Gerar backup e prévia" de 1/8/16 ID 7 (~35 s). Conferir serial, 9 linhas e que os comandos são exatamente os da lista abaixo.
-4. Confirmar: digitar serial, ID, senha e aceitar a interrupção.
-5. `docker compose exec panel python -m premium release <op_id>` e digitar `MSTC0000A001`. Guardar o roteiro impresso. Validade: 10 minutos, um uso.
-6. Pessoa no local pronta. Clicar em executar. Não recarregar containers nem desligar a ONU.
-7. Aguardar o resultado. Esperado: `completed`, estado working, Rx próximo do anterior.
-8. `docker compose exec panel python -m premium fingerprint /tmp/antes.json --compare 1/8/16 7`
-   Esperado: **fora do alvo: nenhuma** (código 0). No alvo: nenhuma, ou só diferenças que se expliquem por padrões da C300.
-9. No local: PPPoE/DHCP, navegação, Wi-Fi. No SmartOLT e ReceitaNet: registro inalterado.
-10. Voltar a `READ_ONLY=true` (ver Habilitação) e registrar evidências.
+**Preparar**
+1. `docker compose ps` (três serviços healthy) e `docker compose exec backup python -m premium backup`.
+2. "Gerar backup e prévia" de 1/8/16, ID 7. Conferir: serial MSTC0000A001, 9 linhas, VLAN 10 e os comandos abaixo.
+3. Confirmar: serial, ID, senha e a interrupção.
+4. No servidor: `docker compose exec panel python -m premium release <op_id>`, digitar `MSTC0000A001`, guardar o roteiro impresso. 10 minutos, um uso. "Atualizar" no painel.
+5. Clicar em **Desautorizar e reautorizar**. Não desligar a ONU nem recriar containers.
+
+**O que acontece, visível na auditoria da própria tela**
+
+| Etapa | O que o painel faz | Critério para seguir | Se não cumprir |
+|---|---|---|---|
+| Antes | Grava a impressão digital de toda a configuração; relê a ONU | Igual ao backup | `failed`, nada enviado |
+| 1. Desautorização | `no onu 7` na porta 1/8/16 | ID 7 livre, demais da porta iguais | `failed` se não aplicou; senão `partial`/`uncertain` |
+| 2. Descoberta | Consulta `show gpon onu uncfg` por até 2 minutos | MSTC0000A001 pendente na porta 1/8/16 | Para com a ONU removida (`partial`) |
+| 3. Reautorização | Cadastro no ID 7 e serviço | Configuração igual ao backup | `partial`/`uncertain` |
+| Depois | Estado GPON e Rx; compara as demais ONUs | working; "Demais ONUs: 278 cadastros sem alteração" | Operação fica aberta (`uncertain`) |
+
+Cadastrar, além disso, registra padrões da C300 se aparecerem (linhas sem serviço).
+
+**Encerrar**
+6. No local: PPPoE/DHCP e navegação. No SmartOLT e ReceitaNet: registro inalterado.
+7. Voltar a `READ_ONLY=true` e registrar as evidências.
+
+**Se a descoberta falhar:** conferir energia e fibra, "Conferir por leitura", confirmar de novo, nova liberação, executar. A retomada recadastra **sem** exigir a descoberta, para devolver o serviço. O formato real de uma linha pendente na C300 ainda não foi capturado; se for diferente do esperado, é neste ponto que o teste para. Nesse caso, copiar a saída de `show gpon onu uncfg` no terminal antes de retomar.
+
+Conferência independente, opcional: `premium fingerprint /tmp/antes.json` antes e `--compare 1/8/16 7` depois, sem recriar o container entre os dois.
 
 ### Comandos que serão enviados, nesta ordem
 ```
@@ -83,18 +97,18 @@ end
 - O servidor recusa qualquer outro equipamento (`PREMIUM_WRITE_TARGET`), mesmo confirmado e liberado.
 - Antes do primeiro envio a configuração é relida e tem de ser idêntica ao backup; serial em outro lugar interrompe.
 - As demais ONUs da porta 1/8/16 são relidas entre as fases.
-- A impressão digital compara as 279 ONUs, os cadastros de todas as portas e a configuração global.
+- A própria execução compara, antes e depois, as outras 278 ONUs, os cadastros e o restante dos blocos de todas as portas e a configuração global; qualquer diferença mantém a operação aberta.
 
-**Limites:** nunca executado numa C300 real, então isto é garantia do que o painel envia, não do comportamento do equipamento. A impressão digital só vê o que aparece em `show running-config`, e mudanças feitas por outro sistema na janela também aparecem como "fora do alvo".
+**Limites:** não se mede o tráfego das outras ONUs, só a configuração; nunca executado numa C300 real, então isto é garantia do que o painel envia, não do comportamento do equipamento. A impressão digital só vê o que aparece em `show running-config`, e mudanças feitas por outro sistema na janela também aparecem como "fora do alvo".
 
 ## Emergência
 Regra geral: **não reiniciar a OLT, não usar `write`, não repetir `no onu`, não mexer em outra ONU, VLAN, perfil, porta, MikroTik ou VPN.**
 
 | Situação | O que fazer |
 |---|---|
-| Resultado `failed` | Nada foi enviado. Encerrar o teste e voltar a READ_ONLY=true. |
+| Resultado `failed` | A ONU não foi alterada. Encerrar o teste e voltar a READ_ONLY=true. |
 | `partial` ou `uncertain` | "Conferir por leitura"; confirmar de novo (serial, ID, senha); nova liberação; executar. Envia só o que falta, sem desautorizar. |
-| Falhou duas vezes, ou passaram 15 minutos sem serviço | Parar pelo painel e fazer manualmente (abaixo). |
+| Falhou duas vezes | Parar pelo painel e fazer manualmente (abaixo). |
 | Painel ou servidor indisponível | Manual, com a cópia do roteiro. |
 | ID 7 com outro serial | PARAR. Não enviar nada ao ID 7. Identificar quem ocupou (SmartOLT/terminal). |
 | Resposta ou pergunta inesperada da OLT | O painel para sozinho. Anotar o texto do evento "resposta inesperada" e seguir manualmente. |
