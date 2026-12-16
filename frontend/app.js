@@ -335,10 +335,10 @@ async function followJob(job) {
     else {
       const op=await api('replacement?'+query)
       showReplacement(op)
-      if ((op.kind==='remove' || op.kind==='restore') && op.state==='completed') {  // some das autorizadas e entra nas não autorizadas
+      if (['remove','restore','reprovision'].includes(op.kind) && op.state==='completed') {  // listas atualizadas na hora
         state.snapshot=await api('overview')
         state.data=prepare(state.snapshot,state.olt)
-        $('.onu-actions')?.remove()
+        if (op.kind!=='reprovision') $('.onu-actions')?.remove()
         paint()
       }
     }

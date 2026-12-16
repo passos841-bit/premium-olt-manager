@@ -12,7 +12,7 @@ export const replaceStates = {
 const stateBadge = s => badge(replaceStates[s]?.[0] ?? s, replaceStates[s]?.[1] ?? '')
 export const kinds = { reprovision:'Reprovisionar', remove:'Excluir ONU', restore:'Restaurar', rename:'Alterar nome',
   speed:'Alterar velocidade', reboot:'Reiniciar' }
-const effects = { reprovision:'A ONU é desautorizada, recadastrada e reconfigurada. O cliente fica sem conexão durante a operação.',
+const effects = { reprovision:'A ONU é desautorizada, recadastrada e reconfigurada. O cliente fica sem conexão durante a operação. Se a OLT recusar o switchport-bind (63865), o painel para e pede sua confirmação antes de reiniciar a HGU.',
   remove:'Exclusão definitiva: o cadastro sai da OLT e do painel, sem backup e sem restauração. O cliente fica sem conexão até a ONU ser autorizada como nova.',
   restore:'A ONU é recadastrada no mesmo ID com a configuração do backup.',
   rename:'Altera apenas o cadastro. Não interrompe o cliente.',
@@ -71,7 +71,7 @@ export function replacementView(op) {
     ${b.definitive ? html`<pre class="danger">${op.commands.deprovision.join('\n')}</pre>` : html`<details><summary>Backup da configuração (${date(b.taken_at)}) e comandos</summary>
       <pre>${[b.registration,`interface gpon-onu_${b.pon}:${b.onu_id}`,...b.interface.map(l=>' '+l),`pon-onu-mng gpon-onu_${b.pon}:${b.onu_id}`,...b.omci.map(l=>' '+l)].join('\n')}</pre>
       ${steps}<p class="sub">Sem <code>write</code>. Outra ONU da porta mudando durante a operação interrompe tudo.</p></details>`}
-    ${op.authorization ? veipPanel(op, runnable) : null}
+    ${op.recoverable ? veipPanel(op, runnable) : null}
     ${runnable && !op.np_error ? op.executable ? html`<form id="replace-run-form" method="post" class="confirm">
       <h4>${open ? 'Retomar a operação (envia somente o que falta)' : 'Confirmar e executar'}</h4><div class="fields">
         <label>Digite o serial<input name="serial" required autocomplete="off" spellcheck="false"></label>

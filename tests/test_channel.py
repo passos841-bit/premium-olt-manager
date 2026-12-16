@@ -539,6 +539,30 @@ class VeipRecovery(Wire):
         self.assertEqual(len(self.fake_state()["received"]), sent)
         self.assertFalse(self.listed(op["serial"]))
 
+    def test_reprovision_uses_the_same_recovery_and_never_removes_twice(self):
+        self.set(veip=False)
+        authorized = self.authorize()
+        self.assertEqual(authorized["state"], "authorized", authorized["result"])
+        self.set(veip=True)
+        plan = authorized["plan"]
+        op = self.svc.replacement.prepare(ADMIN, {k: plan[k] for k in ("olt_id", "serial", "pon", "onu_id")})
+        sent = len(self.fake_state()["received"])
+        stopped = self.replace(op)
+        self.assertEqual(stopped["state"], "partial", stopped["result"])
+        self.assertTrue(stopped["recoverable"] and stopped["np_error"])
+        self.assertFalse(stopped["authorization"])
+        self.assertEqual(self.fake_state()["received"][sent:].count("no onu 1"), 1)
+        sent = len(self.fake_state()["received"])
+        with self.assertRaisesRegex(Conflict, "Recuperar VEIP"):
+            self.replace(stopped)
+        done = self.recover(stopped)
+        self.assertEqual(done["state"], "completed", done["result"])
+        after = self.fake_state()["received"][sent:]
+        self.assertIn("reboot", after)
+        self.assertFalse([c for c in after if c.startswith(("no onu", "onu "))])
+        self.assertIn("Navegação NÃO confirmada", done["result"]["message"])
+        self.assertTrue(self.listed(op["serial"]))
+
     def test_an_unknown_reboot_question_is_not_answered(self):
         _, op = self.stopped(reboot_question="Confirm to erase? [yes/no]:")
         done = self.recover(op)

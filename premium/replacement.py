@@ -122,9 +122,12 @@ class Replacement:
                          op["olt_id"], op["serial"], op["pon"], op["onu_id"])
             sources = tx.all("SELECT detail FROM provision_events WHERE op_id=?", row["op_id"]) if row else []
         authorization = bool(row) and replacer.kind_of(op["backup"]) == "restore"
-        np_error = authorization and any("63865" in e["detail"] for e in [*sources, *events])
+        refused = any("63865" in e["detail"] for e in [*sources, *events])
+        # Reprovisionar (ou restaurar o backup dele) recusado no mesmo comando usa a mesma recuperação.
+        recoverable = authorization or (refused and replacer.kind_of(op["backup"]) in ("reprovision", "restore"))
+        np_error = recoverable and refused
         attempts = sum(e["step"] == "recuperação VEIP" and e["outcome"] == "reinício solicitado" for e in events)
-        return dict(authorization=authorization, np_error=np_error, veip_attempts=attempts)
+        return dict(authorization=authorization, recoverable=recoverable, np_error=np_error, veip_attempts=attempts)
 
     def diagnose(self, user, op_id):
         """Só leituras: configuração que falta, GPON, OMCC e o que a HGU declara sobre a VEIP."""
@@ -398,8 +401,8 @@ class Replacement:
             events = tx.all("SELECT step,outcome,detail FROM maint_events WHERE op_id=?", op["op_id"])
         about = self._authorization(op, events)
         if veip:
-            if not about["authorization"] or op["state"] == "preview":
-                raise Conflict("A recuperação da VEIP vale só para uma autorização interrompida.")
+            if not about["recoverable"] or op["state"] == "preview":
+                raise Conflict("A recuperação da VEIP vale só para um serviço interrompido desta HGU.")
             if data.get("accept_reboot") is not True:
                 raise Conflict("Confirme que esta HGU pode ser reiniciada.")
         elif about["np_error"]:
@@ -498,6 +501,8 @@ class Replacement:
         if final == "completed" and kind != "remove":
             if not authorization:
                 self._reflect(op, kind, result)
+                if kind == "reprovision":
+                    self._leave_pending(op)
             if kind == "restore":
                 if not self.service.simulated:
                     with suppress(Conflict):
@@ -548,6 +553,12 @@ class Replacement:
             return "ONU excluída definitivamente. Para voltar, autorize como equipamento novo."
         done = {"rename": "Nome e descrição alterados.", "speed": "Velocidade alterada.",
                 "reboot": "ONU reiniciada."}.get(kind, "Configuração original restaurada.")
+        if kind in ("reprovision", "restore"):
+            rx = "sem leitura" if result["onu_rx"] is None else f'{result["onu_rx"]} dBm'
+            done += f' GPON {result["gpon_state"]}, OMCC {result["omcc"]}, Rx {rx}.'
+            if result["gpon_state"] != "working" and backup["gpon_state"] == "working":
+                done += " A ONU ainda não voltou a operar. Confira no local."
+            return done + " Sem write: a OLT não grava isto na memória. Navegação NÃO confirmada: teste com o cliente."
         if result["gpon_state"] != "working" and (kind == "reboot" or backup["gpon_state"] == "working"):
             done += " A ONU ainda não voltou a operar. Confira no local."
         return done + " Sem write: a OLT não grava isto na memória. Internet não verificada."
@@ -560,7 +571,16 @@ class Replacement:
         fields = {k: details[k] for k in ("name", "description", "upload", "download", "vlan", "user_vlan")}
         if result["gpon_state"] != "unknown":
             fields["state"] = result["gpon_state"]
+        if result.get("onu_rx") is not None:
+            fields.update(rx_dbm=result["onu_rx"], rx_at=now_iso())
         self.inventory.patch(op["olt_id"], op["serial"], present=True, **fields)
+
+    def _leave_pending(self, op):
+        """Uma coleta durante a operação pode ter listado a HGU como não autorizada."""
+        pending = self.inventory.snapshot(op["olt_id"])["pending"]
+        if any(p["serial"] == op["serial"] for p in pending):
+            self.inventory.update_pending(op["olt_id"], [dict(pon=p["pon"], serial=p["serial"])
+                                                         for p in pending if p["serial"] != op["serial"]])
 
     def live(self, user, data):
         """Configuração, estado e sinal lidos agora, gravados também no inventário."""

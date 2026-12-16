@@ -125,3 +125,9 @@
   e manda o bind durante o reinício; no máximo 2 reinícios por operação; nunca desautoriza.
 - Confere configuração, GPON e OMCC; cadastra a ONU e a tira das não autorizadas. Navegação não é declarada.
 - A pergunta do reboot respondida é somente "Confirm to reboot? [yes/no]:".
+
+## 1.4.0 • 16/12/2026 — reprovisionamento com recuperação da VEIP
+
+- Reprovisionar recusado com 63865 para e oferece o mesmo Recuperar VEIP (confirmação antes do reboot),
+  sem nova desautorização nem novo cadastro.
+- Ao concluir: GPON, OMCC e Rx na mensagem, inventário atualizado na hora. Navegação não é declarada.

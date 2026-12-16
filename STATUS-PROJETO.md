@@ -2,6 +2,7 @@
 
 - Painel escreve na OLT AMARO (`READ_ONLY=false`, `PREMIUM_WRITE_OLTS=amaro`, persistente). Desligar: `READ_ONLY=true docker compose up -d --no-deps panel`.
 - Operações iniciadas pelo administrador no navegador. Sem `write`.
+- 16/12 copa.1 autorizada com sucesso; administrador confirmou navegação no local (encerra a pendência abaixo). Reprovisionar ganhou a mesma recuperação; pré-voo por leitura ok; falta o teste real pelo administrador.
 - 16/12 autorização nova da copa.1 (1/8/16:1) parou no comando 17 (63865). Leituras: working, OMCC enable, VEIP number 0, falta só o switchport-bind. Outras HGUs: GPT2742 declaram VEIP 1; RTF8225VW declaram 0 (logo 0 não é conclusivo); Config state fail em todas as amostradas. Recuperar VEIP publicado; aguarda o administrador. Pendente: confirmar navegação no local.
 - Desautorizar = exclusão definitiva (16/12, pedido do administrador). Restaurar existe só para operações anteriores com backup e para autorização interrompida.
 - Desempenho (16/12 21:20 UTC): a operação lê só a porta e o ID escolhidos; backup individual em 5,7 s (antes 128 s na prévia). Sem leitura do running-config completo nem das outras portas; a prova de preservação é só da porta. Operação do administrador interrompe a coleta automática. copa.1 com o `switchport-bind` presente; d26ec6a3 encerrada pelo administrador.
