@@ -69,3 +69,7 @@ PREMIUM_TEST_POSTGRES_URL=... python3 -m unittest tests.test_db_pg tests.test_re
 ## Canal de escrita (Fase 21)
 
 `tests/test_channel.py`: travas de READ_ONLY, ciclo completo e autorização pelo canal real contra `tests/fake_c300.py`, ausência de liberação, desconexão, timeout, erro, prompt e comando ignorado, retomada em nova sessão, padrões tolerados e padrões com serviço, ONU que não volta, backup que falha, lista fechada e canal morto após falha.
+
+## Fase 22
+
+Alvo do servidor (outro equipamento recusado), READ_ONLY=false sozinho não abre, resposta inesperada guardada, impressão digital (mudança no alvo × fora dele, quebra de linha, carimbo de hora), paginador com indentação preservada.

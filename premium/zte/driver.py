@@ -29,6 +29,8 @@ _MORE = re.compile(r"(?i)-+\s*more\s*-+(?:\s*\([^\n]*?\))?[ \t\x08]*\Z")
 # A OLT apaga o paginador com " \b\b \b..." e imprime o prompt na mesma linha.
 _ERASE = re.compile(r"(?:[ \t]*\x08)+[ \t]*")
 _USER = re.compile(r"(?m)^ZXAN>[ \t]*\Z")
+# Paginador como a C300 o apaga: uma sequência exata de "\b \b" e então a linha seguinte intacta.
+_PAGE = re.compile(r"(?i)[ \t]*-+\s*more\s*-+(?:[ \t]*\([^\n]*?\))?\n?(?:\x08 \x08)+")
 _PRIV = re.compile(r"(?m)^ZXAN#[ \t]*\Z")
 _CONFIG = re.compile(r"(?m)^ZXAN\(config[^)]*\)#[ \t]*\Z")
 _PASSWORD = re.compile(r"(?i)(?:^|\n|[^\s]+@[^\s]+'s )[ \t]*password\s*:[ \t]*\Z")
@@ -232,6 +234,7 @@ class _Session:
             elif _PRIV.search(tail):
                 raw = _ANSI.sub("", "".join(chunks)).replace("\r", "")
                 raw = re.sub(r"\\\n[ \t]*", "", raw)
+                raw = _PAGE.sub("", raw)  # primeiro o formato exato da C300: não toca na indentação
                 raw = re.sub(r"(?i)-+\s*more\s*-+(?:[ \t]*\([^\n]*?\))?[ \t\x08]*", "", raw)
                 raw = _ERASE.sub("", raw)
                 raw = re.sub(r"(?m)^[ \t]+(?=ZXAN#[ \t]*\Z)", "", raw)

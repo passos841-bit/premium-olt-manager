@@ -11,7 +11,7 @@ from unittest import TestCase, mock
 
 import pexpect
 
-from premium import settings
+from premium import fingerprint, settings
 from premium.db import Conflict
 from premium.provisioning import Blocked
 from premium.service import Service
@@ -32,7 +32,10 @@ class Gate(TestCase):
     def test_closed_unless_read_only_is_exactly_false(self):
         grant = channel.Grant("TEST00000007", "1/8/2", 7, frozenset({"configure terminal"}))
         for value in ("true", "TRUE", "", "0", "no", "off", None):
-            with mock.patch.dict(os.environ, {} if value is None else {"READ_ONLY": value}, clear=value is None), \
+            env = {"PREMIUM_WRITE_TARGET": "TEST00000007,1/8/2,7"}
+            if value is not None:
+                env["READ_ONLY"] = value
+            with mock.patch.dict(os.environ, env, clear=True), \
                     mock.patch("premium.zte.driver.pexpect.spawn") as ssh:
                 with self.assertRaises(channel.Closed):
                     channel.ControlledChannel({}, "x", "y", grant)
@@ -40,6 +43,10 @@ class Gate(TestCase):
                     with channel.open_channel(dict(host="192.0.2.1", ssh_port=22), "x", "y", grant):
                         self.fail("abriu")
                 ssh.assert_not_called()
+
+    def test_read_only_false_alone_is_not_enough(self):
+        with mock.patch.dict(os.environ, {"READ_ONLY": "false"}, clear=True):
+            self.assertFalse(channel.enabled())
 
     def test_application_refuses_to_start_with_writing_enabled(self):
         with mock.patch.dict(os.environ, {"READ_ONLY": "false"}), \
@@ -77,6 +84,7 @@ class Wire(TestCase):
             return SPAWN(sys.executable, ["-u", "-m", "tests.fake_c300", str(self.state)], cwd=str(ROOT), **options)
 
         for patcher in (mock.patch.dict(os.environ, {"READ_ONLY": "false"}),
+                        mock.patch.dict(os.environ, {"PREMIUM_WRITE_TARGET": f"{TARGET},1/8/2,7"}),
                         mock.patch("premium.zte.driver.pexpect.spawn", fake),
                         mock.patch("premium.zte.driver.time", NO_PACE),
                         mock.patch("premium.zte.channel.time", NO_PACE),
@@ -213,7 +221,25 @@ class Wire(TestCase):
         op = flow.approve(ADMIN, dict(op_id=op["op_id"], serial=op["serial"], commands_hash=op["commands_hash"],
                                       password=self.secret, accept_warnings=True), "lab")
         self.svc.release(op["op_id"], op["serial"])
-        return flow.execute(ADMIN, op["op_id"])
+        with mock.patch.dict(os.environ, {"PREMIUM_WRITE_TARGET": "TEST00000001,1/8/1,1"}):
+            return flow.execute(ADMIN, op["op_id"])
+
+    def test_only_the_server_target_can_be_written(self):
+        op = self.approved()
+        self.svc.release(op["op_id"], op["serial"])
+        for other in ("TEST00000008,1/8/2,8", f"{TARGET},1/8/2,8", "TEST00000008,1/8/2,7", "", "x"):
+            with mock.patch.dict(os.environ, {"PREMIUM_WRITE_TARGET": other}), self.assertRaises(Blocked):
+                self.svc.replacement.execute(ADMIN, op["op_id"])
+        self.assertEqual((self.fake_state()["received"], self.sessions >= 1), ([], True))
+        done = self.svc.replacement.execute(ADMIN, op["op_id"])
+        self.assertEqual(done["state"], "completed")
+        self.assertIn(("liberação temporária", "consumida"), [(e["step"], e["outcome"]) for e in done["events"]])
+
+    def test_unexpected_answer_is_kept_for_diagnosis(self):
+        self.set(faults={8: "error"})
+        done = self.replace()
+        detail = next(e["detail"] for e in done["events"] if e["outcome"] == "resposta inesperada")
+        self.assertIn("Invalid input", detail)
 
     def test_new_onu_over_the_real_channel_keeps_a_port_backup(self):
         done = self.authorize()
@@ -279,3 +305,42 @@ class Wire(TestCase):
         self.svc.release(other["op_id"], other["serial"])
         with self.assertRaisesRegex(Conflict, "Sem liberação"):
             self.svc.replacement.execute(ADMIN, op["op_id"])
+
+
+class Fingerprint(TestCase):
+    CONFIG = """interface gpon-olt_1/8/2
+  no shutdown
+  onu 7 type HGU-MITRA/ASKY sn TEST00000007
+  onu 8 type HGU-MITRA/ASKY sn TEST00000008
+!
+interface gpon-onu_1/8/2:7
+  name a
+  tcont 1 profile X
+!
+interface gpon-onu_1/8/2:8
+  name vizinho-secreto
+!
+pon-onu-mng gpon-onu_1/8/2:8
+  switchport-bind switch_0/1 veip 1
+!
+"""
+
+    def test_separates_target_changes_from_anything_else(self):
+        before = fingerprint.take(self.CONFIG)
+        self.assertNotIn("vizinho-secreto", json.dumps(before))
+        result = lambda text: fingerprint.compare(before, fingerprint.take(text), "1/8/2", 7)
+        self.assertEqual(result(self.CONFIG), dict(target=[], others=[]))
+        changed = result(self.CONFIG.replace("name a", "name b"))
+        self.assertEqual((changed["target"], changed["others"]), (["interface gpon-onu_1/8/2:7"], []))
+        for old, new in (("name vizinho-secreto", "name outro"), ("sn TEST00000008", "sn TEST00000009"),
+                         ("veip 1\n", "veip 2\n")):
+            self.assertTrue(result(self.CONFIG.replace(old, new))["others"], old)
+        # quebra em 80 colunas dentro de um bloco não pode esconder o que vem depois
+        wrapped = self.CONFIG.replace("name vizinho-secreto", "name vizinho-secr\neto\n  tcont 9 profile A")
+        self.assertNotEqual(fingerprint.take(wrapped),
+                            fingerprint.take(wrapped.replace("profile A", "profile B")))
+        self.assertEqual(result(self.CONFIG + "snmp-server nova\n")["others"], ["global"])
+        stamped = fingerprint.take(self.CONFIG + "hora_atual: 10:00:00 16/12/2026\n")
+        self.assertEqual(fingerprint.compare(stamped, fingerprint.take(
+            self.CONFIG + "hora_atual: 10:00:09 16/12/2026\n"), "1/8/2", 7)["others"], [])
+        self.assertEqual(result(self.CONFIG.replace("  onu 7 type HGU-MITRA/ASKY sn TEST00000007\n", ""))["others"], [])

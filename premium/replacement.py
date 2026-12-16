@@ -259,6 +259,7 @@ class Replacement:
         if op["state"] not in ("approved", "recovery"):
             raise Conflict("Confirme a operação no painel antes de liberar.")
         if serial != op["serial"]:
+            self._event(op_id, actor, "liberação temporária", "recusada", "serial digitado não corresponde")
             raise Conflict("Serial digitado não corresponde.")
         until = self.service.releases.create("replace", op, actor)
         self.db.audit(actor, "maintenance.released", f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]}')
@@ -301,6 +302,7 @@ class Replacement:
             if not self.service.releases.consume("replace", op):
                 self._state(op_id, "executing", state)
                 raise Conflict("Sem liberação temporária válida para este equipamento.")
+            record("liberação temporária", "consumida")
             final, message = "uncertain", "Falha inesperada durante a execução."
             sent = None
             try:

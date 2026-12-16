@@ -171,6 +171,16 @@ print("Permission denied")
             terminal._term.send.assert_called_once_with(" ")
             self.assertEqual(result.split(), "1 1 8 GTGH GTGHG 16 INSERVICE 1 1 10 SCXN SCXN 4 STANDBY".split())
 
+    def test_pager_erase_keeps_the_indentation_of_the_next_line(self):
+        # Formato observado na C300: --More--, sequência "\b \b" e a linha seguinte indentada.
+        with driver.session(self.olt, self.login, self.enable) as terminal:
+            terminal._term = Mock()
+            terminal._term.read_nonblocking.side_effect = [
+                "show running-config\r\ninterface gpon-olt_1/8/2\r\n  onu 1 type A sn TEST00000001\r\n --More--",
+                "\x08 \x08" * 9 + "  onu 2 type A sn TEST00000002\r\n!\r\nZXAN#"]
+            result = terminal.read("show running-config")
+        self.assertEqual(result.split("\n")[1:3], ["  onu 1 type A sn TEST00000001", "  onu 2 type A sn TEST00000002"])
+
     def test_prompt_on_same_line_after_pager_erase(self):
         # Última página termina no --More--: a OLT apaga e imprime o prompt na mesma linha.
         with driver.session(self.olt, self.login, self.enable) as terminal:

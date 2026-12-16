@@ -19,8 +19,21 @@ from . import driver, writer
 _PROMPT = re.compile(r"(?m)^ZXAN(?:\([a-z0-9_-]+\))?#[ \t]*\Z")
 
 
+def target():
+    """O único equipamento que o servidor aceita escrever: PREMIUM_WRITE_TARGET=serial,porta,id."""
+    parts = os.getenv("PREMIUM_WRITE_TARGET", "").split(",")
+    if len(parts) != 3 or not parts[2].isascii() or not parts[2].isdigit():
+        return None
+    return parts[0], parts[1], int(parts[2])
+
+
 def enabled():
-    return os.getenv("READ_ONLY", "true").strip().lower() == "false"
+    """Duas travas independentes: READ_ONLY=false e um alvo nomeado."""
+    return os.getenv("READ_ONLY", "true").strip().lower() == "false" and target() is not None
+
+
+def permitted(serial, pon, onu_id):
+    return enabled() and target() == (serial, pon, onu_id)
 
 
 class Closed(RuntimeError):
@@ -43,6 +56,8 @@ class ControlledChannel(driver._Session):
             raise Closed("Escrita desabilitada (READ_ONLY=true).")
         if type(grant) is not Grant:
             raise Closed("Canal sem liberação.")
+        if not permitted(grant.serial, grant.pon, grant.onu_id):
+            raise Closed("Equipamento diferente do alvo autorizado no servidor.")
         super().__init__(olt, password, enable)
         self.grant = grant
         self.sent = []

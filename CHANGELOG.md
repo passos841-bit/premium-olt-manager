@@ -66,3 +66,9 @@
 ## 0.6.0 • 16/12/2026
 
 - Canal de escrita controlada, fechado enquanto READ_ONLY=true; liberação temporária única para autorização e reprovisionamento (migração 006); backup antes de escrever; tolerância registrada a padrões de ONU nova; espera pela ONU; execução em segundo plano.
+
+## 0.6.1 • 16/12/2026
+
+- Corrigida a limpeza do paginador do driver de leitura, que apagava a indentação de linhas em respostas longas.
+- Escrita exige também `PREMIUM_WRITE_TARGET`; comando `fingerprint`; consumo e recusa de liberação nos eventos; resposta inesperada registrada.
+- CLAUDE.md documenta os dois canais; roteiro `ROTEIRO-TESTE-COPA1.md`.

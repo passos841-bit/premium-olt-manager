@@ -54,3 +54,12 @@ Admin apenas. Lista fechada de comandos por etapa; `no onu` só com o ID aprovad
 ## Canal de escrita (Fase 21)
 
 Passa a existir código capaz de configurar a OLT. Ele está no contêiner, fechado por `READ_ONLY=true`: `enabled()` só aceita o valor `false`, e a aplicação não inicia com ele. Quem tiver acesso root ao servidor e alterar o código ou o ambiente pode abri-lo; a proteção contra isso é o próprio controle de acesso ao servidor. A instrução do CLAUDE.md sobre o executor continua valendo para `driver.py`; revisar o texto é decisão do administrador.
+
+## Revisão operacional (Fase 22)
+
+- Segunda trava: `PREMIUM_WRITE_TARGET=serial,porta,id`. Sem ela, ou com outro equipamento, o canal não abre.
+- Liberação: uma por vez nos dois fluxos, 10 minutos, um uso, presa a operação, serial, porta, ID e hash; cancelada junto com a operação. Criação, recusa de serial e consumo ficam nos eventos; a expiração não gera evento próprio.
+- Prazo da prévia e da confirmação: 10 minutos cada. Recuperação confirmada e não executada volta a `partial`.
+- Limites da auditoria: a liberação pela linha de comando é registrada como `cli`, sem identidade individual; o mesmo administrador pode preparar e confirmar.
+- Resposta inesperada da OLT é guardada (até 120 caracteres) no evento. Os comandos não carregam senhas.
+- `premium fingerprint` grava apenas hashes; nenhum texto de configuração.

@@ -101,7 +101,8 @@ def _send(channel, plan, commands, offset, record, check=guard):
             record(f"comando {i}", "sem resposta", "conexão perdida ou tempo excedido")
             raise Aborted(f"Sem resposta ao comando {i}. Não se sabe se foi aplicado.", uncertain=True) from None
         if prompt != expected or output.strip() not in ("", "[Successful]"):
-            record(f"comando {i}", "resposta inesperada", "execução interrompida")
+            # Os comandos não carregam senhas; a resposta é mensagem da CLI, e é o que permite diagnosticar.
+            record(f"comando {i}", "resposta inesperada", f"prompt {str(prompt)[:40]!r} saída {str(output)[:120]!r}")
             raise Aborted(f"Resposta inesperada ao comando {i}. Execução interrompida.", uncertain=False)
         record(f"comando {i}", "confirmado", "")
         mode = prompt

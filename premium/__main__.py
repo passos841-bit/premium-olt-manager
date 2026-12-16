@@ -41,6 +41,9 @@ def main():
     sub.add_parser("admin").add_argument("username")
     sub.add_parser("verify").add_argument("folder", type=Path)
     sub.add_parser("release").add_argument("op_id")
+    mark = sub.add_parser("fingerprint")
+    mark.add_argument("file", type=Path)
+    mark.add_argument("--compare", nargs=2, metavar=("PORTA", "ID"))
     restore = sub.add_parser("restore-local")
     restore.add_argument("folder", type=Path)
     restore.add_argument("destination", type=Path)
@@ -68,6 +71,22 @@ def main():
         print("Liberação de uso único criada: somente este equipamento, por 10 minutos. "
               "Com READ_ONLY=true a escrita na OLT real continua bloqueada.")
         print("\nGuarde o roteiro manual antes de executar:\n" + manual)
+    elif args.action == "fingerprint":
+        from . import fingerprint
+        olt = svc.lookup("amaro")
+        with svc.provisioning._reader(olt) as reader:
+            now = fingerprint.take(reader.read("show running-config"))
+        print(f'{len(now["registrations"])} cadastros e {len(now["blocks"])} blocos lidos.')
+        if args.compare:
+            result = fingerprint.compare(json.loads(args.file.read_text()), now, args.compare[0],
+                                         int(args.compare[1]))
+            print("Alterações no alvo:", result["target"] or "nenhuma")
+            print("Alterações fora do alvo:", result["others"] or "nenhuma")
+            if result["others"]:
+                sys.exit(3)
+        else:
+            write_private(args.file, json.dumps(now))
+            print("Impressão digital gravada.")
     elif args.action == "compare":
         from .reconcile import report
         try:

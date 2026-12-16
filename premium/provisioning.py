@@ -76,6 +76,11 @@ class Provisioning:
             yield channel
 
     def refuse_if_closed(self, actor, op, event, action):
+        if (not self.service.simulated and controlled.enabled()
+                and not controlled.permitted(op["serial"], op["pon"], op["onu_id"])):
+            event(op["op_id"], actor, "execução", "bloqueada", "equipamento fora do alvo do servidor")
+            self.db.audit(actor, action, op["olt_id"])
+            raise Blocked("Escrita permitida apenas para o equipamento alvo definido no servidor.")
         if not self.writable():
             event(op["op_id"], actor, "execução", "bloqueada", "READ_ONLY=true")
             self.db.audit(actor, action, op["olt_id"])
@@ -205,6 +210,7 @@ class Provisioning:
         if op["state"] != "approved":
             raise Conflict("Confirme a operação no painel antes de liberar.")
         if serial != op["serial"]:
+            self._event(op_id, actor, "liberação temporária", "recusada", "serial digitado não corresponde")
             raise Conflict("Serial digitado não corresponde.")
         until = self.service.releases.create("provision", op, actor)
         self.db.audit(actor, "provision.released", f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]}')
@@ -262,6 +268,7 @@ class Provisioning:
         if user["role"] != "admin" and op["actor"] != user["username"]:
             raise PermissionError("Permissão insuficiente.")
         self._state(op_id, op["state"], "cancelled")
+        self.service.releases.revoke(op_id)
         self._release(op)
         self._event(op_id, user["username"], "cancelamento", "cancelada")
         return self.get(op_id)
@@ -339,6 +346,7 @@ class Provisioning:
             if not self.service.releases.consume("provision", op):
                 self._state(op_id, "executing", "approved")
                 raise Conflict("Sem liberação temporária válida para este equipamento.")
+            record("liberação temporária", "consumida")
             state, message = "uncertain", "Falha inesperada durante a execução."
             sent = None
             try:

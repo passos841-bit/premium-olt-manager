@@ -291,3 +291,23 @@ Implementado, testado só em simulação e publicado **fechado**. READ_ONLY=true
 **Não comprovado na C300.** Modo de configuração, `no onu`, padrões de ONU nova, OMCI de ONU sem serviço, tempo de retorno, SmartOLT.
 
 **Próximo passo, com autorização específica.** Capturar respostas reais em sessão acompanhada e ensaiar em ONU de teste própria; decidir sobre READ_ONLY e `write`; revisar o texto do CLAUDE.md sobre o executor.
+
+## Fase 22 • Revisão operacional antes do primeiro teste real • 16/12/2026
+
+READ_ONLY=true. Na OLT, somente leituras. Nenhuma escrita, desautorização ou reinicialização.
+
+**Publicação conferida.** Fase 21 no painel (arquivos iguais ao repositório), migração 006 aplicada, db, panel e backup healthy, write_release 0.
+
+**Achado corrigido.** O driver apagava a indentação da linha seguinte a cada `--More--`. No `show running-config` (224 páginas) blocos ficavam partidos: a leitura estruturada via 67 dos 279 cadastros. Afetava a conferência de referências externas e serial duplicado do backup; as leituras curtas por ONU não paginam neste caso e o backup da copa.1 não mudou. Depois da correção: 279 de 279.
+
+**Outros ajustes.** Trava de alvo único, eventos de liberação, resposta inesperada registrada, `premium fingerprint`.
+
+**copa.1.** Backup refeito às 14:09 UTC (9 linhas, veip-v1, working), igual ao roteiro manual. Cópias em backups/fase22/ (fora do git). Backup do banco 20261216T134901.
+
+**Evidências.** 212 testes Python (47 PostgreSQL ignorados); 106 de 106 no PostgreSQL isolado, executado antes das correções do driver e da impressão digital, que não tocam o banco. Duas comparações seguidas da impressão digital na OLT real: nenhuma diferença.
+
+**Não verificado.** SmartOLT e ReceitaNet (sem acesso; o projeto não tem integração com nenhum). C300 em modo de configuração. Nenhum ensaio de recuperação em equipamento real.
+
+**Pendente do administrador.** Condições do ROTEIRO-TESTE-COPA1.md; autorizar a fase de habilitação.
+
+**Retomada.** `cd /root/premium-olt-manager && python3 -m unittest discover -v`; ler ROTEIRO-TESTE-COPA1.md.
