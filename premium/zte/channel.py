@@ -27,6 +27,11 @@ _SERVICE = re.compile(r"(name|description|tcont|gemport|service-port|service|swi
 _PROMPT = re.compile(r"(?m)^ZXAN(?:\([^()\r\n]{1,60}\))?#[ \t]*\Z")
 
 
+# A única pergunta que o canal responde, e somente enquanto encerra a própria sessão. "yes" sai sem
+# salvar: nenhum `write` é enviado.
+_UNSAVED = re.compile(r"(?:exit\n)?The configuration is changed,confirm to logout without saving\? \[yes/no\]:")
+
+
 class Closed(RuntimeError):
     """O canal não pode ser usado."""
 
@@ -56,6 +61,7 @@ class ControlledChannel(driver._Session):
         self.broken = False
         self._context = None  # None, "config", "port" (porta do alvo) ou "onu" (a própria ONU)
         self._prompt = "ZXAN#"
+        self.closing = None  # como a sessão terminou, para a auditoria
 
     def _next_context(self, command):
         """Segunda conferência, independente da prévia: onde cada comando pode ser dado.
@@ -127,6 +133,37 @@ class ControlledChannel(driver._Session):
             self.close()
             raise
 
+    def logout(self):
+        """Encerra a sessão com `exit`. Nunca levanta erro: o provisionamento já tem o seu resultado.
+
+        Só conversa com a OLT se nada deu errado e a sessão está fora do modo de configuração.
+        Qualquer outra pergunta fica sem resposta e a conexão é apenas fechada.
+        """
+        if self._term is None or self.broken or self._context is not None:
+            self.closing = "conexão fechada sem responder nada"
+            self.close()
+            return
+        self.closing = "sem a resposta esperada; fechada sem responder nada"
+        try:
+            self._term.sendline("exit")
+            deadline = time.monotonic() + self.olt["timeout"]
+            buffer = ""
+            while time.monotonic() < deadline and len(buffer) < 4096:
+                buffer += self._term.read_nonblocking(4096, timeout=max(0, deadline - time.monotonic()))
+                if _UNSAVED.fullmatch(driver._ANSI.sub("", buffer).replace("\r", "").strip()):
+                    self._term.sendline("yes")
+                    self.closing = "encerrada sem salvar (confirmação da OLT respondida com yes)"
+                    self._term.expect(pexpect.EOF, timeout=max(1, deadline - time.monotonic()))
+                    break
+        except pexpect.EOF:
+            if not self.closing.startswith("encerrada"):
+                self.closing = "encerrada pela OLT"
+        except Exception:
+            pass
+        finally:
+            self.broken = True
+            self.close()
+
     def _answer(self, command):
         deadline = time.monotonic() + self.olt["timeout"] * 2
         buffer = ""
@@ -151,4 +188,4 @@ def open_channel(olt, password, enable, grant):
         try:
             yield channel
         finally:
-            channel.close()
+            channel.logout()

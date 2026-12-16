@@ -88,3 +88,7 @@
 ## 0.7.2 • 16/12/2026
 
 - Corrigido o prompt do contexto OMCI da C300 (`ZXAN(gpon-onu-mng P/S/P:ID)#`); o canal se fecha em prompt inesperado.
+
+## 0.8.0 • 16/12/2026
+
+- Respostas reais do teste manual na C300: `.[Successful]` nos comandos de cadastro; espera da sincronização OMCI; encerramento da sessão sem salvar; simulador fiel.

@@ -84,9 +84,18 @@ def preflight(reader, plan, ports):
 _BANNER = re.compile(r"%Info 20272: Enter configuration commands, one per line\.\s+End with CTRL/Z\.")
 
 
+# `no onu` e o cadastro respondem ".[Successful]" (o ponto é o andamento). As demais linhas, nada.
+_SUCCESS = re.compile(r"\.+\[Successful\]")
+_REGISTRY = re.compile(r"no onu \d+|onu \d+ type \S+ sn \S+")
+
+
 def _accepted(command, output):
     text = output.strip()
-    return text in ("", "[Successful]") or bool(command == "configure terminal" and _BANNER.fullmatch(text))
+    if command == "configure terminal":
+        return text == "" or bool(_BANNER.fullmatch(text))
+    if _REGISTRY.fullmatch(command):
+        return bool(_SUCCESS.fullmatch(text))
+    return text == ""
 
 
 def expected_prompt(command, pon, onu_id, previous):

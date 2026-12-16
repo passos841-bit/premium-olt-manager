@@ -1,6 +1,6 @@
 # Roteiro do primeiro teste real • copa.1
 
-**Situação:** primeira tentativa em 16/12/2026 recusada no comando 1, sem alteração. Segunda tentativa preparada (prompts reais conferidos às 18:41 UTC) e NÃO autorizada.
+**Situação:** teste manual concluído; teste pelo painel preparado e aguardando o administrador ativar.
 
 **Informado pelo administrador em 16/12/2026:** a copa.1 foi reservada para os testes reais; a conexão dela pode ser interrompida. Isso escolhe o alvo, mas não autoriza executar.
 
@@ -28,22 +28,12 @@ O teste desautoriza, redescobre e reautoriza a mesma ONU. As outras 278 têm de 
 9. Sem alarmes na porta 1/8/16 e nenhuma ONU pendente em `show gpon onu uncfg`.
 10. Comandos de ativação e desativação (abaixo) à mão.
 
-## Segunda tentativa: o que já foi observado na C300 e o que falta
+## Teste definitivo pelo painel
+Teste manual do administrador em 16/12 concluído com sucesso; as respostas dele estão reproduzidas na suíte (`ManualTranscript`). Conferido às 19:18 UTC: copa.1 igual ao backup, 278 sem mudança, nenhuma pendência.
 
-| Comando | Resposta | Situação |
-|---|---|---|
-| `configure terminal` | `%Info 20272: … CTRL/Z.`, `ZXAN(config)#` | Observado |
-| `interface gpon-olt_1/8/16` / `gpon-onu_1/8/16:7` | sem texto, `ZXAN(config-if)#` | Observado |
-| `pon-onu-mng gpon-onu_1/8/16:7` | sem texto, `ZXAN(gpon-onu-mng 1/8/16:7)#` | Observado |
-| `exit`, `end` | sem texto, `ZXAN(config)#`, `ZXAN#` | Observado |
-| `no onu 7` e `onu 7 type … sn …` | suposto: vazio ou `[Successful]` | **Não observado** |
-| `name`, `description`, `tcont`, `gemport`, `service-port` | suposto: vazio ou `[Successful]` | **Não observado** |
-| `service`, `switchport-bind` | suposto: vazio ou `[Successful]` | **Não observado** |
-| `show gpon onu uncfg` com ONU pendente | formato tabular | **Não observado** |
+A execução pode levar até ~11 minutos no pior caso (até 5 para a ONU reaparecer como pendente e 5 para sincronizar). `syncMib`, OMCC `disable` e potência `N/A` são esperados no intervalo. Ao encerrar a sessão o painel responde `yes` somente à pergunta "configuration is changed … without saving", sem salvar.
 
-Qualquer diferença para o painel. Depois do `no onu`, isso deixa a copa.1 desautorizada, e a retomada pode parar no comando seguinte com outra mensagem. **Tenha o acesso manual aberto antes de clicar.**
-
-**Opção que elimina o desconhecido (decisão do administrador):** executar à mão, no terminal, o roteiro `backups/fase19/onu-MSTC0000A001.txt` (desautorizar, `show gpon onu uncfg`, restaurar) e copiar a transcrição. Interrompe a copa.1, é uma escrita real feita fora do painel e exige os mesmos cuidados (SmartOLT, sem `write`). Com a transcrição, o painel pode ser ajustado antes da sua execução.
+A OLT está com alterações não salvas desde o teste manual. **Não executar `write`.**
 
 ## Ativar e desativar a escrita
 Preparado na Fase 23 e **nunca ativado em produção**. Somente o `panel` recebe a escrita; o alvo está fixo no código. Nada é gravado em arquivo: basta subir sem as variáveis para voltar a somente leitura.
@@ -90,7 +80,7 @@ Menu **Manutenção**. Um único passo fora do painel: a liberação, no servido
 |---|---|---|---|
 | Antes | Grava a impressão digital de toda a configuração; relê a ONU | Igual ao backup | `failed`, nada enviado |
 | 1. Desautorização | `no onu 7` na porta 1/8/16 | ID 7 livre, demais da porta iguais | `failed` se não aplicou; senão `partial`/`uncertain` |
-| 2. Descoberta | Consulta `show gpon onu uncfg` por até 2 minutos | MSTC0000A001 pendente na porta 1/8/16 | Para com a ONU removida (`partial`) |
+| 2. Descoberta | Consulta `show gpon onu uncfg` por até 5 minutos | MSTC0000A001 pendente na porta 1/8/16 | Para com a ONU removida (`partial`) |
 | 3. Reautorização | Cadastro no ID 7 e serviço | Configuração igual ao backup | `partial`/`uncertain` |
 | Depois | Estado GPON e Rx; compara as demais ONUs | working; "Demais ONUs: 278 cadastros sem alteração" | Operação fica aberta (`uncertain`) |
 
@@ -100,7 +90,7 @@ Cadastrar, além disso, registra padrões da C300 se aparecerem (linhas sem serv
 6. No local: PPPoE/DHCP e navegação. No SmartOLT e ReceitaNet: registro inalterado.
 7. **Desativar a escrita** (acima) e registrar as evidências.
 
-**Se a descoberta falhar:** conferir energia e fibra, "Conferir por leitura", confirmar de novo, nova liberação, executar. A retomada recadastra **sem** exigir a descoberta, para devolver o serviço. O formato real de uma linha pendente na C300 ainda não foi capturado; se for diferente do esperado, é neste ponto que o teste para. Nesse caso, copiar a saída de `show gpon onu uncfg` no terminal antes de retomar.
+**Se a descoberta falhar:** conferir energia e fibra, "Conferir por leitura", confirmar de novo, nova liberação, executar. A retomada recadastra **sem** exigir a descoberta, para devolver o serviço.
 
 Conferência independente, opcional: `premium fingerprint /tmp/antes.json` antes e `--compare 1/8/16 7` depois, sem recriar o container entre os dois.
 
@@ -140,7 +130,7 @@ end
 - As demais ONUs da porta 1/8/16 são relidas entre as fases.
 - A própria execução compara, antes e depois, as outras 278 ONUs, os cadastros e o restante dos blocos de todas as portas e a configuração global; qualquer diferença mantém a operação aberta.
 
-**Limites:** não se mede o tráfego das outras ONUs, só a configuração; nunca executado numa C300 real, então isto é garantia do que o painel envia, não do comportamento do equipamento. A impressão digital só vê o que aparece em `show running-config`, e mudanças feitas por outro sistema na janela também aparecem como "fora do alvo".
+**Limites:** não se mede o tráfego das outras ONUs, só a configuração. Os comandos foram validados à mão na C300; a execução completa pelo painel ainda não. A impressão digital só vê o que aparece em `show running-config`, e mudanças feitas por outro sistema na janela também aparecem como "fora do alvo".
 
 ## Emergência
 Regra geral: **não reiniciar a OLT, não usar `write`, não repetir `no onu`, não mexer em outra ONU, VLAN, perfil, porta, MikroTik ou VPN.**

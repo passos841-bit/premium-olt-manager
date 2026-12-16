@@ -438,6 +438,57 @@ class Wire(TestCase):
                 restored = self.replace(self.confirm(self.svc.replacement.get(done["op_id"])))
                 self.assertEqual(restored["state"], "completed", restored["result"])
 
+    def quickly(self):
+        waits = []
+        patcher = mock.patch.object(replacer.execute, "__kwdefaults__", dict(restore_only=False, sleep=waits.append))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return waits
+
+    def test_the_whole_manual_test_reproduced(self):
+        """Pendência ausente no início, índice provisório, syncMib, potência N/A e saída sem salvar."""
+        waits = self.quickly()
+        self.set(delays=[3, 4])
+        done = self.replace()
+        self.assertEqual(done["state"], "completed", done["result"])
+        self.assertEqual((done["result"]["verification"]["gpon_state"], done["result"]["verification"]["omcc"]),
+                         ("working", "enable"))
+        self.assertIsNotNone(done["result"]["verification"]["onu_rx"])
+        self.assertEqual(len(waits), 3 + 4)  # esperou a pendência e a sincronização, sem falhar
+        state = self.fake_state()
+        self.assertEqual(state["closings"], ["yes"])
+        self.assertNotIn("write", state["received"])
+        self.assertIn("onu 7 type HGU-MITRA/ASKY sn " + TARGET, state["received"])  # ID 7, não o da pendência
+        closing = [e["outcome"] for e in done["events"] if e["step"] == "sessão SSH"]
+        self.assertEqual(closing, ["encerrada sem salvar (confirmação da OLT respondida com yes)"])
+        self.assertEqual(done["result"]["preservation"]["others"], [])
+
+    def test_any_other_logout_question_is_never_answered(self):
+        unsaved = simulator.UNSAVED
+        for question in ("Save configuration before logout? [yes/no]:", unsaved.replace("without saving", "and save"),
+                         unsaved + " (y/n)", "Warning\n" + unsaved, "The configuration is changed."):
+            with self.subTest(question=question):
+                self.setUp()
+                self.set(logout=question)
+                done = self.replace()
+                self.assertEqual(done["state"], "completed", done["result"])  # não vira falha
+                self.assertEqual(self.fake_state()["closings"], [])
+                self.assertIn("sem a resposta esperada", [e["outcome"] for e in done["events"]
+                                                          if e["step"] == "sessão SSH"][0])
+
+    def test_no_logout_dialogue_after_a_failure_or_inside_configuration(self):
+        self.set(faults={8: "error"})
+        done = self.replace()
+        self.assertEqual(self.fake_state()["closings"], [])
+        self.assertIn("sem responder nada", [e["outcome"] for e in done["events"] if e["step"] == "sessão SSH"][0])
+
+    def test_recovery_restores_when_the_onu_is_slow_to_be_discovered(self):
+        self.quickly()
+        self.set(delays=[replacer.DISCOVERY_TRIES, 0])
+        done = self.replace()
+        self.assertEqual((done["state"], self.fake_state()["closings"]), ("partial", ["yes"]))
+        self.assertEqual(self.replace(self.confirm(self.svc.replacement.get(done["op_id"])))["state"], "completed")
+
     def test_unexpected_answer_is_kept_for_diagnosis(self):
         self.set(faults={8: "error"})
         done = self.replace()
@@ -607,6 +658,87 @@ class RealTranscript(TestCase):
             with self.assertRaises(pexpect.TIMEOUT):
                 line.send("configure terminal")
             self.assertEqual((line.broken, line.sent), (True, ["configure terminal"]))
+
+
+# Relatado pelo administrador no teste manual de 16/12/2026: comando, saída e prompt seguinte.
+MANUAL = [
+    ("configure terminal", "%Info 20272: Enter configuration commands, one per line. End with CTRL/Z.",
+     "ZXAN(config)#"),
+    ("interface gpon-olt_1/8/16", "", "ZXAN(config-if)#"),
+    ("no onu 7", ".[Successful]", "ZXAN(config-if)#"),
+    ("exit", "", "ZXAN(config)#"), ("end", "", "ZXAN#"),
+    ("configure terminal", "%Info 20272: Enter configuration commands, one per line. End with CTRL/Z.",
+     "ZXAN(config)#"),
+    ("interface gpon-olt_1/8/16", "", "ZXAN(config-if)#"),
+    ("onu 7 type HGU-MITRA/ASKY sn MSTC0000A001", ".[Successful]", "ZXAN(config-if)#"),
+    ("exit", "", "ZXAN(config)#"), ("end", "", "ZXAN#"),
+    ("configure terminal", "%Info 20272: Enter configuration commands, one per line. End with CTRL/Z.",
+     "ZXAN(config)#"),
+    ("interface gpon-onu_1/8/16:7", "", "ZXAN(config-if)#"),
+    *[(c, "", "ZXAN(config-if)#") for c in (
+        "name copa.1", "description none", "tcont 1 profile SMARTOLT-1G-UP", "gemport 1 tcont 1",
+        "gemport 1 traffic-limit downstream SMARTOLT-1G-DOWN", "service-port 1 vport 1 user-vlan 10 vlan 10")],
+    ("exit", "", "ZXAN(config)#"),
+    ("pon-onu-mng gpon-onu_1/8/16:7", "", MNG),
+    ("service internet gemport 1 vlan 10", "", MNG),
+    ("switchport-bind switch_0/1 veip 1", "", MNG),
+    ("exit", "", "ZXAN(config)#"), ("end", "", "ZXAN#"),
+]
+
+
+class ManualTranscript(RealTranscript):
+    def test_the_real_command_sequence_is_accepted_byte_by_byte(self):
+        commands = [c for c, _, _ in MANUAL]
+        backup = dict(serial="MSTC0000A001", pon="1/8/16", onu_id=7, model="HGU-MITRA/ASKY",
+                      registration="onu 7 type HGU-MITRA/ASKY sn MSTC0000A001",
+                      interface=commands[12:18], omci=commands[20:22])
+        self.assertEqual(sum(replacer.commands(backup).values(), []), commands)  # o painel envia o mesmo
+        for size in (None, 1, 11):
+            with self.subTest(size=size), mock.patch.dict(os.environ, opened(*self.GRANT)), \
+                    mock.patch("premium.zte.channel.time", NO_PACE):
+                line = self.line(MANUAL, size)
+                line.grant = channel.Grant(*self.GRANT, frozenset(commands), removal=True)
+                writer._send(line, backup, commands, 1, lambda *a: None, check=lambda c, b: None)
+                self.assertEqual((line.sent, line.broken), (commands, False))
+
+    def test_success_is_accepted_only_where_it_was_seen(self):
+        for command in ("no onu 7", "onu 7 type HGU-MITRA/ASKY sn MSTC0000A001"):
+            self.assertTrue(writer._accepted(command, ".[Successful]"))
+            for output in ("", "[Successful]", ".[Successful]\n%Code 1: x", ".[Failed]", "%Code 1: x"):
+                self.assertFalse(writer._accepted(command, output), (command, output))
+        for command in ("name copa.1", "end", "interface gpon-olt_1/8/16", "switchport-bind switch_0/1 veip 1"):
+            self.assertFalse(writer._accepted(command, ".[Successful]"), command)
+
+    def test_real_discovery_answers(self):
+        self.assertEqual(replacer.parsers.pending(simulator.NO_PENDING), [])
+        raw = ("OnuIndex                 Sn                  State\n"
+               "gpon-onu_1/8/16:1        MSTC0000A001        unknown")
+        self.assertEqual(replacer.parsers.pending(raw), [dict(pon="1/8/16", serial="MSTC0000A001")])
+
+    def logout(self, *chunks):
+        with mock.patch.dict(os.environ, opened(*self.GRANT)), mock.patch("premium.zte.channel.time", NO_PACE):
+            line = channel.ControlledChannel(dict(timeout=2), "a", "b", channel.Grant(*self.GRANT, frozenset()))
+            term = line._term = mock.Mock()
+            term.read_nonblocking.side_effect = list(chunks)
+            line.logout()
+        return line, [c.args[0] for c in term.sendline.call_args_list], term
+
+    def test_exact_logout_question_in_one_byte_pieces_answers_yes_once(self):
+        text = "exit\r\n" + simulator.UNSAVED + " "
+        line, sent, term = self.logout(*text)
+        self.assertEqual(sent, ["exit", "yes"])
+        term.expect.assert_called_once()
+        term.close.assert_called_once_with(force=True)
+        self.assertIn("sem salvar", line.closing)
+        self.assertIsNone(line._term)
+
+    def test_logout_without_question_or_with_timeout(self):
+        line, sent, _ = self.logout("exit\r\n", pexpect.EOF("fim"))
+        self.assertEqual((sent, line.closing), (["exit"], "encerrada pela OLT"))
+        line, sent, term = self.logout("exit\r\nAre you sure? [yes/no]:", pexpect.TIMEOUT("x"))
+        self.assertEqual(sent, ["exit"])
+        self.assertIn("sem responder nada", line.closing)
+        term.close.assert_called_once_with(force=True)
 
 
 class Fingerprint(TestCase):

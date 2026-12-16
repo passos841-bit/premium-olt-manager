@@ -138,3 +138,5 @@ ZXAN(gpon-onu-mng 1/8/16:7)#exit
 ZXAN(config)#end
 ZXAN#
 ```
+
+Teste manual (16/12/2026): `no onu 7` e `onu 7 type … sn …` respondem `.[Successful]`; linhas de serviço não respondem texto. `show gpon onu uncfg` sem pendência: `%Code 62310-GPONSRV : No related information to show.`. Ao sair de `ZXAN#` com alterações não salvas: `The configuration is changed,confirm to logout without saving? [yes/no]:`.

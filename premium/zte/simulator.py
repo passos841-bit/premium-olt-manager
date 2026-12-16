@@ -9,6 +9,10 @@ from .driver import allow
 
 # Texto observado na C300 ao entrar em configuração.
 CONFIG_BANNER = "%Info 20272: Enter configuration commands, one per line.  End with CTRL/Z."
+SUCCESS = ".[Successful]"                     # `no onu` e cadastro
+NO_PENDING = "%Code 62310-GPONSRV : No related information to show."
+PENDING_HEADER = "OnuIndex                 Sn                  State"
+UNSAVED = "The configuration is changed,confirm to logout without saving? [yes/no]:"
 
 
 class SimulatedOLT:
@@ -93,6 +97,9 @@ class SimulatedChannel(SimulatedOLT):
         self.defaults = dict(interface=[], omci=[])  # linhas que um cadastro novo "traz sozinho"
         self.faults = dict(faults or {})
         self.state = state
+        self.discovery_delay = 0  # consultas sem pendência antes de a ONU reaparecer
+        self.sync_delay = 0       # consultas de estado em syncMib depois do cadastro
+        self._hidden = self._syncing = 0
         self._mode = "ZXAN#"
         self._target = None
         self._lost = False
@@ -111,7 +118,17 @@ class SimulatedChannel(SimulatedOLT):
             return "\n".join([self.responses[command].removesuffix("end").rstrip()] + [
                 self.responses[k] for k in sorted(self.responses)
                 if k.startswith(("show running-config interface ", "show onu running config "))] + ["end"])
-        return self.responses[command]
+        if command == "show gpon onu uncfg" and self._hidden:
+            self._hidden -= 1
+            return NO_PENDING
+        answer = self.responses[command]
+        if self._syncing and command.startswith("show gpon onu state "):
+            self._syncing -= 1
+            return re.sub(r"(?m)^(%s\s+\S+)\s+enable\s+operation\s+\S+" % re.escape(self._new),
+                          r"\1 disable syncMib", answer)
+        if self._syncing and command == f"show pon power attenuation {self._new}":
+            return "OLT ONU Attenuation\n up Rx :N/A Tx:N/A N/A\n down Tx :N/A Rx:N/A N/A"
+        return answer
 
     def send(self, command):
         if self._lost:
@@ -136,7 +153,8 @@ class SimulatedChannel(SimulatedOLT):
             self._mode = f'ZXAN(gpon-onu-mng {command.split("_", 1)[1]})#'
         elif command == "end":
             self._mode = "ZXAN#"
-        output = CONFIG_BANNER if command == "configure terminal" else ""
+        output = (CONFIG_BANNER if command == "configure terminal"
+                  else SUCCESS if re.match(r"(no )?onu \d+", command) else "")
         return output, "ZXAN(inesperado)#" if fault == "prompt" else self._mode
 
     def _apply(self, command):
@@ -169,7 +187,11 @@ class SimulatedChannel(SimulatedOLT):
         for key in (f"show running-config interface {index}", f"show onu running config {index}",
                     f"show pon power attenuation {index}"):
             self.responses.pop(key, None)
-        self.responses["show gpon onu uncfg"] += f"\n{index} {found[1]} unknown"
+        waiting = [x for x in self.responses["show gpon onu uncfg"].splitlines() if x.startswith("gpon-onu_")]
+        used = {x.split()[0] for x in waiting}
+        temporary = next(f"gpon-onu_{pon}:{n}" for n in range(1, 129) if f"gpon-onu_{pon}:{n}" not in used)
+        self.responses["show gpon onu uncfg"] = "\n".join([PENDING_HEADER, *waiting, f"{temporary}        {found[1]}        unknown"])
+        self._hidden = self.discovery_delay
 
     def install(self, pon, onu_id, serial, lines, omci, model="HGU-MITRA/ASKY"):
         """Coloca uma ONU já configurada no simulador, para ensaiar o reprovisionamento."""
@@ -207,8 +229,10 @@ class SimulatedChannel(SimulatedOLT):
             self._append(f"show running-config interface {index}", f"interface {index}", line)
         for line in self.defaults["omci"]:
             self._append(f"show onu running config {index}", f"pon-onu-mng {index}", line)
-        waiting = self.responses["show gpon onu uncfg"].splitlines()
-        self.responses["show gpon onu uncfg"] = "\n".join(line for line in waiting if serial not in line)
+        waiting = [x for x in self.responses["show gpon onu uncfg"].splitlines()
+                   if x.startswith("gpon-onu_") and serial not in x]
+        self.responses["show gpon onu uncfg"] = "\n".join([PENDING_HEADER, *waiting]) if waiting else NO_PENDING
+        self._new, self._syncing = index, self.sync_delay
 
 
 def fixture() -> dict:

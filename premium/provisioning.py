@@ -74,7 +74,7 @@ class Provisioning:
             raise Conflict("Escrita não autorizada para este equipamento.")
 
     @contextmanager
-    def writing(self, olt, grant):
+    def writing(self, olt, grant, record):
         """Canal para uma operação já liberada. Em produção fica fechado enquanto READ_ONLY=true."""
         if self.service.simulated:
             yield self.channel(olt["id"])
@@ -83,8 +83,13 @@ class Provisioning:
             device, login, enable = self.service.scheduler.load(olt)
         except (OSError, ValueError):
             raise Conflict("Vínculo de leitura da OLT indisponível.") from None
-        with controlled.open_channel(device, login, enable, grant) as channel:
-            yield channel
+        channel = None
+        try:
+            with controlled.open_channel(device, login, enable, grant) as channel:
+                yield channel
+        finally:
+            if channel is not None and channel.closing:
+                record("sessão SSH", channel.closing)
 
     def refuse_if_closed(self, actor, op, event, action):
         if self.writable(op):
@@ -361,7 +366,7 @@ class Provisioning:
             state, message = "uncertain", "Falha inesperada durante a execução."
             sent = None
             try:
-                with self.writing(olt, grant) as channel:
+                with self.writing(olt, grant, record) as channel:
                     sent = channel.sent
                     if self.service.simulated:
                         sent.clear()

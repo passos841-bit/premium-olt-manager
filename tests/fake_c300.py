@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from premium.zte.simulator import SimulatedChannel
+from premium.zte.simulator import UNSAVED, SimulatedChannel
 
 
 def main():
@@ -15,27 +15,45 @@ def main():
     saved = json.loads(path.read_text())
     olt = SimulatedChannel()
     olt.responses, olt.defaults = saved["responses"], saved["defaults"]
+    olt.discovery_delay, olt.sync_delay = saved.get("delays", (0, 0))
+    olt._hidden, olt._syncing, olt._new = saved.get("pending", (0, 0, ""))
+    logout, closings = saved.get("logout", "unsaved"), saved.get("closings", [])
+    changed = saved.get("changed", False)
     # Falhas pelo número do comando de configuração, contado entre sessões.
     faults = {int(k): v for k, v in saved["faults"].items()}
     received = saved["received"]
 
     def store():
-        path.write_text(json.dumps(dict(responses=olt.responses, defaults=olt.defaults,
-                                        faults=faults, received=received)))
+        path.write_text(json.dumps(dict(
+            responses=olt.responses, defaults=olt.defaults, faults=faults, received=received, logout=logout,
+            closings=closings, changed=changed, delays=(olt.discovery_delay, olt.sync_delay),
+            pending=(olt._hidden, olt._syncing, getattr(olt, "_new", "")))))
 
     input("test@192.0.2.1's password: ")
     print("\nZXAN#", end="", flush=True)
     for line in sys.stdin:
         command = line.rstrip("\r\n")
         print(command)
+        if command == "exit" and olt._mode == "ZXAN#":
+            if not changed:
+                return
+            question = UNSAVED if logout == "unsaved" else logout
+            for piece in (question[:11], question[11:40], question[40:]):  # chega em pedaços
+                print(piece, end="", flush=True)
+                time.sleep(0.05)
+            closings.append(sys.stdin.readline().rstrip("\r\n"))
+            store()
+            return
         if command.startswith("show "):
             try:
                 print(olt.read(command))
             except KeyError:
                 print("%Code 1: No related information to show.")
+            store()
             print(olt._mode, end="", flush=True)
             continue
         received.append(command)
+        changed = changed or command != "configure terminal"
         fault = faults.get(len(received))
         olt.faults = {len(olt.sent) + 1: fault} if fault else {}
         try:

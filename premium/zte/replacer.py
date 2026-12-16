@@ -19,8 +19,9 @@ PHASES = ("deprovision", "register", "service")
 _SERVICE = re.compile(r"(?i)^(tcont|gemport|service-port|service|switchport-bind|switchport|flow|vlan-filter-mode|"
                       r"vlan-filter|vlan|dhcp-ip|wan-ip|wan|pppoe|ip-host|tr069-mgmt|security-mgmt)\b")
 _LABEL = re.compile(r"^(name|description)\b")
-ONLINE_TRIES, ONLINE_WAIT = 12, 10.0
-DISCOVERY_TRIES, DISCOVERY_WAIT = 12, 10.0
+ONLINE_TRIES, ONLINE_WAIT = 30, 10.0        # até 5 minutos: a ONU passa por syncMib ao voltar
+DISCOVERY_TRIES, DISCOVERY_WAIT = 30, 10.0
+CHECK_TRIES = 6
 
 
 def block(raw, head):
@@ -238,7 +239,8 @@ def _discover(channel, backup, record, sleep):
         except Exception:
             found = []
         if found == [backup["pon"]]:
-            record("descoberta", "ONU encontrada", f'pendente na porta {backup["pon"]}')
+            # O número da pendência é provisório; o cadastro usa o ID do backup.
+            record("descoberta", "ONU encontrada", f'pendente na porta {backup["pon"]}; cadastro no ID {backup["onu_id"]}')
             return
         if found:
             record("descoberta", "porta diferente", ", ".join(found))
@@ -290,21 +292,41 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=time.sl
     if situation in ("registered_empty", "partial"):
         lines = plan["service"] if situation == "registered_empty" else _missing(backup, before)
         _phase(channel, backup, "service", lines, record, offset)
-    _expect(channel, backup, ports, baseline, "original", record, "conferência final")
-    result = dict(situation="original", gpon_state="unknown", onu_rx=None, internet="nao_verificada")
-    try:
-        # A ONU leva algum tempo para voltar depois do cadastro. Só leituras, com limite.
-        for attempt in range(ONLINE_TRIES):
-            states = parsers.states(channel.read(f'show gpon onu state gpon-olt_{backup["pon"]}'), backup["pon"])
-            result["gpon_state"] = states.get(backup["onu_id"], {}).get("state", "unknown")
-            if result["gpon_state"] == "working" or backup["gpon_state"] != "working":
-                break
-            if attempt + 1 < ONLINE_TRIES:
-                sleep(ONLINE_WAIT)
-        if result["gpon_state"] == "working":
-            result["onu_rx"] = parsers.optical(
-                channel.read(f"show pon power attenuation gpon-onu_{_index(backup)}")).get("onu_rx")
-        record("estado GPON depois", result["gpon_state"], "")
-    except Exception:
-        record("leitura de estado", "incompleta", "configuração já conferida")
+    result = dict(situation="original", gpon_state="unknown", omcc="unknown", onu_rx=None, olt_rx=None,
+                  internet="nao_verificada")
+    _synchronize(channel, backup, result, record, sleep)
+    _final_check(channel, backup, ports, baseline, record, sleep)
     return result
+
+
+def _synchronize(channel, backup, result, record, sleep):
+    """Espera a ONU voltar e a OMCI sincronizar. syncMib e potência N/A são passageiros. Só leituras."""
+    expected = backup["gpon_state"] == "working"
+    for attempt in range(ONLINE_TRIES):
+        try:
+            row = parsers.states(channel.read(f'show gpon onu state gpon-olt_{backup["pon"]}'),
+                                 backup["pon"]).get(backup["onu_id"], {})
+            result["gpon_state"], result["omcc"] = row.get("state", "unknown"), row.get("omcc", "unknown")
+            if result["gpon_state"] == "working":
+                power = parsers.optical(channel.read(f"show pon power attenuation gpon-onu_{_index(backup)}"))
+                result["onu_rx"], result["olt_rx"] = power.get("onu_rx"), power.get("olt_rx")
+        except Exception:
+            record("leitura de estado", "incompleta", "nova tentativa")
+        if not expected or (result["gpon_state"] == "working" and result["onu_rx"] is not None):
+            break
+        if attempt + 1 < ONLINE_TRIES:
+            sleep(ONLINE_WAIT)
+    record("estado GPON depois", result["gpon_state"], f'OMCC {result["omcc"]}, Rx {result["onu_rx"]}')
+
+
+def _final_check(channel, backup, ports, baseline, record, sleep):
+    """Configuração igual ao backup. Logo após a sincronização a leitura OMCI pode vir incompleta."""
+    for attempt in range(CHECK_TRIES - 1):
+        try:
+            now = _read(channel, backup, ports)
+        except Aborted:
+            now = None
+        if now and (now["situation"] == "original" or now["neighbors"] != baseline):
+            break
+        sleep(ONLINE_WAIT)
+    _expect(channel, backup, ports, baseline, "original", record, "conferência final")

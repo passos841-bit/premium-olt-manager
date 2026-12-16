@@ -309,7 +309,7 @@ class Replacement:
             final, message = "uncertain", "Falha inesperada durante a execução."
             sent = None
             try:
-                with self.provisioning.writing(olt, grant) as channel:
+                with self.provisioning.writing(olt, grant, record) as channel:
                     sent = channel.sent
                     if self.service.simulated:
                         sent.clear()

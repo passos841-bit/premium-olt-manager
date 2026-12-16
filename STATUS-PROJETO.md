@@ -371,3 +371,15 @@ READ_ONLY=true. Escrita não ativada; nenhuma desautorização. Aguarda confirma
 **Ainda não observado.** Respostas de `no onu`, cadastro, linhas de serviço e linha de ONU pendente.
 
 **Próximo.** Decisão do administrador: tentar pelo painel com acesso manual pronto, ou antes capturar as respostas restantes à mão. Sem execução automática.
+
+## Teste manual real concluído e preparação do teste definitivo • 16/12/2026
+
+**Informado pelo administrador.** Desautorização, descoberta e reautorização manuais da copa.1 concluídas. `no onu 7` e cadastro: `.[Successful]`; uncfg vazio: `%Code 62310…`; pendência `gpon-onu_1/8/16:1 MSTC0000A001 unknown`; demais linhas sem mensagem; syncMib/OMCC disable/potência N/A antes de working; no `exit` de `ZXAN#`: `The configuration is changed,confirm to logout without saving? [yes/no]:`, respondido `yes`. Final: working, ONU -17,472 dBm, OLT -19,066 dBm. **Navegação pela copa.1 ainda não confirmada.**
+
+**Feito.** `.[Successful]` aceito só em `no onu` e cadastro (um ou mais pontos); demais linhas só resposta vazia. Encerramento com `exit` e `yes` apenas à pergunta exata, somente sem falha e fora da configuração; resultado registrado. Espera por working e Rx antes da conferência final, com repetição da leitura; descoberta e sincronização até 5 min cada. Índice da pendência não é usado como ID. Simulador e CLI de mentira reproduzem o teste.
+
+**Evidências.** 242 testes Python (47 PostgreSQL ignorados; sem mudança de banco); 16 frontend. Publicado em READ_ONLY=true; write-status 0 de 279. Leitura 19:18 UTC: copa.1 igual ao backup (9 linhas), working -17,448 dBm; contra a leitura anterior ao teste manual, 278 preservadas e nenhuma mudança de estado. Backup do banco 20261216T191851; backups/fase27/.
+
+**Atenção.** A configuração global da OLT tem alterações não salvas; não executar write.
+
+**Próximo.** Administrador ativa a escrita e executa pelo painel (ROTEIRO-TESTE-COPA1.md).
