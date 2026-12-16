@@ -104,3 +104,10 @@
 - Backup genérico das linhas da própria ONU (279/279 aceitas), com união das quebras de 80 colunas.
 - Confirmação com serial e senha; pendência bloqueia só a própria ONU; autorização interrompida vira restauração retomável.
 - Migração 007. Busca automática de ONUs novas ao abrir o provisionamento.
+
+## 1.1.0 • 16/12/2026 — desempenho
+
+- Operações leem só a porta e o ID da ONU; fim das leituras da configuração completa e das 16 portas.
+- Backup individual reaproveitado quando igual à configuração atual.
+- Operações e consultas do administrador interrompem a coleta automática.
+- Barra de progresso real na execução.

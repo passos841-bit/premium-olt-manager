@@ -57,7 +57,7 @@ def guard(command, plan):
 
 
 def preflight(reader, plan, ports):
-    """Leituras atuais: a pendência continua, o ID está livre e o serial não existe em porta alguma."""
+    """Leituras atuais, só da porta escolhida: a pendência continua (logo não há cadastro) e o ID está livre."""
     pon, serial, onu_id = plan["pon"], plan["serial"], plan["onu_id"]
     if pon not in ports:
         raise Refused("Porta fora do inventário.")
@@ -65,15 +65,13 @@ def preflight(reader, plan, ports):
         waiting = parsers.pending(reader.read("show gpon onu uncfg"))
         if not any(p["serial"] == serial and p["pon"] == pon for p in waiting):
             raise Refused("A ONU não aparece mais como não autorizada nesta porta.")
-        for port in sorted(ports):
-            admin, registered = parsers.port_config(reader.read(f"show running-config interface gpon-olt_{port}"), port)
-            if any(sn == serial for _, sn in registered.values()):
-                raise Refused(f"Serial já cadastrado na porta {port}.")
-            if port == pon:
-                if admin != "enabled":
-                    raise Refused("Porta GPON desativada ou em estado incerto.")
-                if onu_id in registered:
-                    raise Refused("O ONU ID foi ocupado. Gere uma nova prévia.")
+        admin, registered = parsers.port_config(reader.read(f"show running-config interface gpon-olt_{pon}"), pon)
+        if any(sn == serial for _, sn in registered.values()):
+            raise Refused(f"Serial já cadastrado na porta {pon}.")
+        if admin != "enabled":
+            raise Refused("Porta GPON desativada ou em estado incerto.")
+        if onu_id in registered:
+            raise Refused("O ONU ID foi ocupado. Gere uma nova prévia.")
     except Refused:
         raise
     except Exception:

@@ -81,7 +81,7 @@ export function replacementView(op) {
     ${done && op.state==='completed' ? html`<p class="info">GPON ${done.gpon_state}. Rx ${Number.isFinite(done.onu_rx)?`${number(done.onu_rx)} dBm`:'sem leitura'}.</p>` : null}
     ${op.result.preservation ? op.result.preservation.changed
       ? html`<p class="warnings">Atenção: ${op.result.preservation.changed} alteração(ões) fora do alvo: ${op.result.preservation.others.join(', ')}.</p>`
-      : html`<p class="info">Demais ONUs: ${op.result.preservation.preserved} cadastros sem alteração.</p>` : null}
+      : html`<p class="info">Demais ONUs da porta ${b.pon}: ${op.result.preservation.preserved} cadastros sem alteração.</p>` : null}
     ${op.result.reconciliation ? html`<p class="info">Última leitura: ${situations[op.result.reconciliation.situation] ?? op.result.reconciliation.situation} (${date(op.result.reconciliation.at)}).</p>` : null}
     ${['completed','partial','uncertain'].includes(op.state) ? html`<button type="button" data-action="replace-check">Conferir por leitura</button>` : null}
     ${open && op.result.reconciliation ? html`<form id="replace-resolve-form" method="post" class="inline">
@@ -93,7 +93,7 @@ export function replacementView(op) {
   </div>`
 }
 
-const jobKinds = { backup:'Gerando backup e prévia', confirm:'Conferindo na OLT antes de confirmar', check:'Conferindo a situação na OLT',
+const jobKinds = { backup:'Lendo a configuração desta ONU', confirm:'Conferindo na OLT antes de confirmar', check:'Conferindo a situação na OLT',
   execute:'Executando na OLT. Não desligue a ONU', authorize:'Autorizando a ONU' }
 
 /** @param {ReplaceJob} job */

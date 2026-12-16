@@ -101,9 +101,6 @@ class Cases:
             with self.assertRaisesRegex(Conflict, "Restauração integral|Leitura incompleta"):
                 self.flow.prepare(ADMIN, self.target)
         self.channel.responses[key] = original
-        self.channel.responses["show running-config"] += "\nip-host gpon-onu_1/8/2:7 x\n"
-        with self.assertRaisesRegex(Conflict, "fora dos blocos"):
-            self.flow.prepare(ADMIN, self.target)
         self.assertEqual(self.flow.listing(), [])
 
     def test_serial_and_id_must_match_and_only_one_equipment_at_a_time(self):
@@ -155,6 +152,21 @@ class Cases:
         self.assertEqual(rebooted["state"], "completed", rebooted["result"])
         self.assertEqual(self.channel.sent, ["configure terminal", "pon-onu-mng gpon-onu_1/8/2:7", "reboot", "end"])
         self.assertEqual(self.neighbor(), neighbor)
+
+    def test_only_the_selected_port_and_onu_are_read_and_the_backup_is_reused(self):
+        self.channel.commands.clear()
+        first = self.prepare("remove")
+        self.assertEqual(len(self.channel.commands), 5)
+        self.assertTrue(all("1/8/2" in c for c in self.channel.commands), self.channel.commands)
+        self.flow.cancel(ADMIN, first["op_id"])
+        second = self.prepare("remove")
+        self.assertEqual(second["backup"]["taken_at"], first["backup"]["taken_at"])
+        self.assertIn("reaproveitado", second["events"][0]["outcome"])
+        self.channel.commands.clear()
+        self.assertEqual(self.run_op(op=second)["state"], "completed")
+        self.assertTrue(all("1/8/2" in c for c in self.channel.commands if c.startswith("show ")),
+                        self.channel.commands)
+        self.assertNotIn("show running-config", self.channel.commands)
 
     def test_wrapped_lines_of_a_flow_onu_are_rebuilt(self):
         long = "security-mgmt 998 state enable mode forward ingress-type lan protocol web https"

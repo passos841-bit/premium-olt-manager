@@ -1,4 +1,5 @@
 """Ciclos de estado e óptico, Rx em lote, progresso e impacto. Sem rede nem SSH."""
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -6,13 +7,14 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
 from premium import settings
-from premium.db import Database
+from premium.db import Conflict, Database
 from premium.inventory import Inventory, signal_class
 from premium.service import Service
 from premium.sync import Scheduler, BATCH
-from premium.zte import driver, fixture, parsers
+from premium.zte import Preempted, driver, fixture, parsers
 from premium.zte.collector import _read_inventory
 from premium.zte.simulator import SimulatedOLT
+from tests.helpers import laboratory
 
 RX = """Onu                 Rx power   
 ------------------------------------
@@ -212,3 +214,34 @@ class Validation(TestCase):
         text = str(found)
         self.assertNotIn("Fulano", text)
         self.assertNotIn("INVP0000A002", text)
+
+
+class Priority(TestCase):
+    """Uma operação do administrador interrompe a coleta automática, sem contar como falha."""
+
+    def test_collection_yields_to_the_administrator(self):
+        svc = laboratory()
+        started, failures = threading.Event(), []
+
+        def collect(device, *args, **kwargs):
+            started.set()
+            for _ in range(500):
+                if device["yield_to"]():
+                    raise Preempted("cedeu")
+                time.sleep(0.01)
+            return {}
+
+        svc.inventory.failure = lambda *a, **k: failures.append(a)
+        scheduler = Scheduler(svc.inventory, svc.db, collect=collect, load=lambda o: (o, None, None))
+        olt = svc.lookup("amaro")
+        scheduler.active.add("amaro")
+        thread = threading.Thread(target=scheduler.run, args=(olt,))
+        thread.start()
+        started.wait(2)
+        with scheduler.exclusive("amaro"):
+            self.assertNotIn("amaro", scheduler.collecting)
+            with self.assertRaisesRegex(Conflict, "em andamento"):  # outra operação não é interrompida
+                with scheduler.exclusive("amaro"):
+                    pass
+        thread.join(2)
+        self.assertEqual((failures, scheduler.active, scheduler.urgent), ([], set(), {"amaro": 0}))

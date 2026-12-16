@@ -11,7 +11,6 @@ from contextlib import contextmanager, suppress
 
 from .db import Conflict, DatabaseError, now_iso
 from .provisioning import OPEN as PROVISION_OPEN, Blocked, _NOTE, _OP
-from . import fingerprint
 from .zte import channel as controlled, parsers, replacer, writer
 
 TTL = 600
@@ -204,7 +203,7 @@ class Replacement:
                 raise Conflict("O backup escolhido é de outro equipamento.")
         started = time.monotonic()
         try:
-            with self._tracked(olt, job, len(ports) + 5) as reader:
+            with self._tracked(olt, job, 5) as reader:
                 if source:
                     backup = dict(source["backup"])
                     found = replacer.observe(reader, backup, ports, tolerate=True)["situation"]
@@ -223,9 +222,8 @@ class Replacement:
         if kind == "reboot" and backup["gpon_state"] != "working":
             raise Conflict("A ONU não está working. O reinício por OMCI não chega até ela.")
         backup.update(kind=kind, params=params)
-        backup.setdefault("taken_at", now_iso())
-        if not source:
-            backup["taken_at"] = now_iso()
+        stored = source["backup"] if source else self._stored(oid, serial, backup)
+        backup["taken_at"] = stored["taken_at"] if stored else now_iso()
         op_id = uuid.uuid4().hex
         with self.db.transaction(write=True) as tx:
             tx.lock("provision")
@@ -235,10 +233,22 @@ class Replacement:
                        op_id, oid, serial, pon, onu_id, "preview", json.dumps(backup), replacer.digest(backup),
                        actor, now_iso(), now_iso(), int(time.time()) + TTL)
             tx.audit(actor, "maintenance.preview", f"{oid} {pon}:{onu_id} {kind}")
-        self._event(op_id, actor, "backup", "reaproveitado" if source else "gerado e conferido",
+        self._event(op_id, actor, "backup da ONU",
+                    "reaproveitado: igual à configuração atual" if stored else "configuração individual salva",
                     f'{len(backup["interface"]) + len(backup["omci"]) + 1} linhas, template {backup["template"]}, '
                     f'leitura em {time.monotonic() - started:.0f} s')
         return self.get(op_id)
+
+    def _stored(self, oid, serial, current):
+        """O backup mais recente desta ONU, se a configuração de agora for a mesma."""
+        keys = ("pon", "onu_id", "registration", "interface", "omci")
+        with self.db.transaction() as tx:
+            row = tx.one("SELECT backup FROM maint_ops WHERE olt_id=? AND serial=? ORDER BY created_at DESC LIMIT 1",
+                         oid, serial)
+        if not row:
+            return None
+        saved = json.loads(row["backup"])
+        return saved if all(saved.get(k) == current[k] for k in keys) else None
 
     def _free_to_prepare(self, oid, serial, pon, onu_id):
         with self.db.transaction(write=True) as tx:
@@ -331,13 +341,20 @@ class Replacement:
         grant = controlled.Grant(olt["id"], op["serial"], op["pon"], op["onu_id"], frozenset(allowed),
                                  removal=removal, reboot=kind == "reboot")
 
+        sends = sum(len(lines) for phase, lines in plan.items() if phase != "deprovision" or removal)
+        checks = {"remove": 2, "reprovision": 5 if resume else 7, "restore": 5, "reboot": 2}.get(kind, 3)
+
         def record(step, outcome, detail=""):
             self._event(op_id, actor, step, outcome, detail)
             if job:
-                self.jobs.update(job, step=f"{step}: {outcome}")
+                done = job["done"] + (outcome in ("confirmado", "aprovada", "confirmada", "encontrada", "concluída")
+                                      or step == "estado GPON depois")
+                what = f" ({detail})" if outcome == "enviando" else ""
+                self.jobs.update(job, step=f"{step}: {outcome}{what}", done=min(done, job["total"]))
 
         if job:
             self.jobs.wait_turn(job)
+            self.jobs.update(job, total=sends + checks, done=0, step="Conectando à OLT")
         with self.service.scheduler.exclusive(olt["id"]):
             self._state(op_id, state, "executing", approver=actor)
             final, message = "uncertain", "Falha inesperada durante a execução."
@@ -348,19 +365,12 @@ class Replacement:
                     sent = channel.sent
                     if self.service.simulated:
                         sent.clear()
-                    before = op["result"].get("fingerprint")
-                    if not before:  # a primeira, anterior a qualquer envio, vale também nas retomadas
-                        before = fingerprint.take(channel.read("show running-config"))
-                        self._result(op_id, "fingerprint", before)
-                        record("impressão digital", "gravada", f'{len(before["registrations"])} cadastros')
                     result = replacer.execute(channel, backup, ports, record, restore_only=restore)
-                    preserved = self._preservation(op, before, channel, record)
+                    # Cada conferência releu a porta e teria interrompido se outra ONU dela mudasse.
+                    self._result(op_id, "preservation", dict(preserved=result["neighbors"], changed=0, others=[],
+                                                             pon=op["pon"], at=now_iso()))
                 self._result(op_id, "verification", result)
                 final, message = "completed", self._success(kind, backup, result)
-                if not preserved:
-                    final = "uncertain"
-                    message = ("O equipamento selecionado está como pedido, mas não foi possível comprovar que o "
-                               "restante ficou igual. Confira antes de enviar qualquer coisa.")
             except writer.Refused as error:
                 final, message = untouched, str(error)
                 record("execução", "recusada sem novos envios", error)
@@ -449,32 +459,15 @@ class Replacement:
         return self.jobs.start("check", op["olt_id"], ("check", op_id, user["username"]),
                                lambda job: self.check(user, op_id, job)["op_id"])
 
-    def _preservation(self, op, before, reader, record):
-        """Compara todo o restante da OLT com a impressão digital anterior à operação."""
-        try:
-            after = fingerprint.take(reader.read("show running-config"))
-        except Exception:
-            record("demais ONUs", "não conferidas", "falha ao reler a configuração")
-            return False
-        found = fingerprint.compare(before, after, op["pon"], op["onu_id"])
-        self._result(op["op_id"], "preservation", dict(preserved=found["preserved"], others=found["others"][:20],
-                                                       changed=len(found["others"]), at=now_iso()))
-        record("demais ONUs", "alteração fora do alvo" if found["others"] else "sem alteração",
-               ", ".join(found["others"][:5]) if found["others"] else f'{found["preserved"]} cadastros iguais')
-        return not found["others"]
-
     def check(self, user, op_id, job=None):
         op = self._checkable(op_id)
         olt = self.service.lookup(op["olt_id"])
         ports = self._ports(olt["id"])
-        with self._tracked(olt, job, len(ports) + 2) as reader:
+        with self._tracked(olt, job, 3) as reader:
             try:
                 now = replacer.observe(reader, op["backup"], ports, tolerate=True)
             except Exception:
                 raise Conflict("Leitura incompleta. Repita a consulta.") from None
-            if op["result"].get("fingerprint"):
-                self._preservation(op, op["result"]["fingerprint"], reader,
-                                   lambda *a: self._event(op_id, user["username"], *a))
         self._result(op_id, "reconciliation", dict(situation=now["situation"], at=now_iso()))
         self._event(op_id, user["username"], "verificação por leitura", now["situation"])
         return self.get(op_id)

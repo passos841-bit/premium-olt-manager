@@ -100,7 +100,7 @@ class Service:
         if olt["status"] != "online":
             raise Conflict("Sincronize a OLT antes de buscar.")
         self.scheduler.discover_due(olt["id"])
-        with self.provisioning._reader(olt) as reader:
+        with self.provisioning._reader(olt, priority=False) as reader:
             from .zte import parsers
             try:
                 found = parsers.pending(reader.read("show gpon onu uncfg"))

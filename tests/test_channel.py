@@ -259,7 +259,7 @@ class Wire(TestCase):
         self.assertLess(steps.index(("descoberta", "ONU encontrada")),
                         steps.index(("conferência do cadastro", "confirmada")))
         self.assertEqual(done["result"]["preservation"]["others"], [])
-        self.assertEqual(done["result"]["preservation"]["preserved"], len(self.ids()) + len(self.ids("1/8/1")) - 1)
+        self.assertEqual(done["result"]["preservation"]["preserved"], len(self.ids()) - 1)  # só a porta do alvo
         self.assertNotIn("fingerprint", done["result"])
 
     def test_not_discovered_or_on_another_port_stops_then_recovery_restores(self):
@@ -280,20 +280,6 @@ class Wire(TestCase):
                 restored = self.replace(self.confirm(self.svc.replacement.get(done["op_id"])))
                 self.assertEqual(restored["state"], "completed", restored["result"])
                 self.assertEqual(restored["result"]["preservation"]["others"], [])
-
-    def test_change_outside_the_target_keeps_the_operation_open(self):
-        take, calls = fingerprint.take, []
-
-        def disturbed(raw):
-            calls.append(1)
-            return take(raw if len(calls) == 1 else raw + "\nsnmp-server outra")
-
-        op = self.approved()
-        with mock.patch.object(fingerprint, "take", disturbed):
-            done = self.replace(op)
-        self.assertEqual(done["state"], "uncertain")
-        self.assertEqual(done["result"]["preservation"]["others"], ["global"])
-        self.assertIn("Confira antes", done["result"]["message"])
 
     # Exatamente como ficou na auditoria de produção (operação b2e7ad55…, comando 1).
     OBSERVED = "%Info 20272: Enter configuration commands, one per line. End with CTRL/Z."

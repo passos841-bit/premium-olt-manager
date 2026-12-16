@@ -134,9 +134,9 @@ def guard(command, backup, phase):
         raise Refused("Comando fora da prévia confirmada.")
 
 
-def _ports(reader, ports):
-    return {pon: parsers.port_config(reader.read(f"show running-config interface gpon-olt_{pon}"), pon)
-            for pon in sorted(ports)}
+def _port(reader, pon):
+    """A porta da ONU selecionada. Nenhuma outra é consultada."""
+    return parsers.port_config(reader.read(f"show running-config interface gpon-olt_{pon}"), pon)
 
 
 def capture(reader, pon, onu_id, serial, ports):
@@ -145,11 +145,10 @@ def capture(reader, pon, onu_id, serial, ports):
         raise Refused("Porta fora do inventário.")
     index = f"{pon}:{onu_id}"
     try:
-        configs = _ports(reader, ports)
-        admin, registered = configs[pon]
+        admin, registered = _port(reader, pon)
         if admin != "enabled" or registered.get(onu_id, ("", ""))[1] != serial:
             raise Refused("O serial informado não está neste ONU ID. Nada foi preparado.")
-        if sum(sn == serial for _, items in configs.values() for _, sn in items.values()) != 1:
+        if sum(sn == serial for _, sn in registered.values()) != 1:
             raise Refused("Serial repetido em outra posição.")
         model = registered[onu_id][0]
         raw_if = reader.read(f"show running-config interface gpon-onu_{index}")
@@ -166,12 +165,6 @@ def capture(reader, pon, onu_id, serial, ports):
         details = parsers.interface("\n".join([f"interface gpon-onu_{index}", *interface]), index)
         template = parsers.omci(raw_mng, index) or "personalizado"
         registration = f"onu {onu_id} type {model} sn {serial}"
-        for line in reader.read("show running-config").splitlines():
-            text = line.strip()
-            mentions = re.search(rf"gpon-onu_{re.escape(index)}(?!\d)", text) or serial in text
-            if mentions and " ".join(text.split()) not in (
-                    f"interface gpon-onu_{index}", f"pon-onu-mng gpon-onu_{index}", registration):
-                raise Refused("Há referência a esta ONU fora dos blocos dela. Revise manualmente.")
         state = parsers.states(reader.read(f"show gpon onu state gpon-olt_{pon}"), pon).get(onu_id, {})
         rx = None
         if state.get("state") == "working":
@@ -193,11 +186,9 @@ def observe(reader, backup, ports, *, tolerate=False):
     são separadas em `defaults`. Antes de desautorizar a comparação é sempre exata.
     """
     pon, onu_id, serial, index = backup["pon"], backup["onu_id"], backup["serial"], _index(backup)
-    configs = _ports(reader, ports)
-    registered = configs[pon][1]
+    registered = _port(reader, pon)[1]
     neighbors = {str(i): list(v) for i, v in registered.items() if i != onu_id}
-    elsewhere = any(sn == serial for port, (_, items) in configs.items()
-                    for i, (_, sn) in items.items() if (port, i) != (pon, onu_id))
+    elsewhere = any(sn == serial for i, (_, sn) in registered.items() if i != onu_id)
     interface, omci, defaults = [], [], []
     if elsewhere:
         situation = "foreign"
@@ -253,8 +244,8 @@ def _phase(channel, backup, phase, lines, record, offset):
     return offset + len(lines)
 
 
-def _expect(channel, backup, ports, baseline, situation, record, step):
-    now = _read(channel, backup, ports)
+def _expect(channel, backup, ports, baseline, situation, record, step, now=None):
+    now = now or _read(channel, backup, ports)
     if now["neighbors"] != baseline:
         record(step, "divergente", "outra ONU da porta mudou")
         raise Aborted("Outra ONU desta porta mudou durante a operação. Interrompido.", uncertain=False)
@@ -283,6 +274,7 @@ def _discover(channel, backup, record, sleep):
     ainda não foi observado. A retomada recadastra sem exigir esta etapa.
     """
     readable = False
+    record("descoberta", "aguardando a ONU reaparecer")
     for attempt in range(DISCOVERY_TRIES):
         try:
             found = [r["pon"] for r in parsers.pending(channel.read("show gpon onu uncfg"))
@@ -304,8 +296,8 @@ def _discover(channel, backup, record, sleep):
                   uncertain=not readable)
 
 
-def _blank():
-    return dict(situation="original", gpon_state="unknown", omcc="unknown", onu_rx=None, olt_rx=None,
+def _blank(baseline=()):
+    return dict(neighbors=len(baseline), situation="original", gpon_state="unknown", omcc="unknown", onu_rx=None, olt_rx=None,
                 internet="nao_verificada")
 
 
@@ -332,7 +324,7 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=None):
     if kind == "remove":
         if situation == "removed":
             record("conferência", "já desautorizada", "nada a enviar")
-            return dict(_blank(), situation="removed")
+            return dict(_blank(baseline), situation="removed")
         if situation != "original":
             raise Refused("A configuração mudou depois do backup. Gere uma nova operação.")
     if not restore_only:
@@ -348,9 +340,9 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=None):
         now = _read(channel, backup, ports)
         if now["situation"] == "original" and now["neighbors"] == baseline:
             raise Refused("A desautorização não foi aplicada. A ONU continua como estava.")
-        _expect(channel, backup, ports, baseline, "removed", record, "conferência da desautorização")
+        _expect(channel, backup, ports, baseline, "removed", record, "conferência da desautorização", now)
         if kind == "remove":
-            return dict(_blank(), situation="removed")
+            return dict(_blank(baseline), situation="removed")
         situation = "removed"
         _discover(channel, backup, record, sleep)
     elif situation == "foreign":
@@ -365,7 +357,7 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=None):
         _wait_omci(channel, backup, record, sleep)
         lines = plan["service"] if situation == "registered_empty" else _missing(backup, before)
         _phase(channel, backup, "service", lines, record, offset)
-    result = _blank()
+    result = _blank(baseline)
     _synchronize(channel, backup, result, record, sleep)
     _final_check(channel, backup, ports, baseline, record, sleep)
     return result
@@ -389,7 +381,7 @@ def _change(channel, backup, ports, record, sleep):
         record("conferência prévia", "aprovada", "configuração igual ao backup")
         _phase(channel, backup, "change", commands(backup)["change"], record, 1)
         _expect(channel, wanted, ports, baseline, "original", record, "conferência final")
-    result = _blank()
+    result = _blank(baseline)
     _synchronize(channel, dict(backup, gpon_state="unknown"), result, record, sleep)
     return result
 
@@ -405,7 +397,7 @@ def _reboot(channel, backup, ports, record, sleep):
         raise Refused("A ONU não está working. O reinício por OMCI não chega até ela.")
     _phase(channel, backup, "change", commands(backup)["change"], record, 1)
     sleep(ONLINE_WAIT * 3)  # tempo para a ONU cair antes de conferir que voltou
-    result = _blank()
+    result = _blank(before["neighbors"])
     _synchronize(channel, backup, result, record, sleep)
     _final_check(channel, backup, ports, before["neighbors"], record, sleep)
     return result

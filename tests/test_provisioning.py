@@ -87,13 +87,16 @@ class FlowCases:
                 self.flow.draft(USER, dict(plan(), **changes))
 
     def test_id_taken_or_serial_registered_elsewhere_between_preview_and_execution(self):
-        for line in (" onu 1 type HGU-MITRA/ASKY sn ABCD00000001\n", f" onu 9 type HGU-MITRA/ASKY sn {NEW}\n"):
+        for case in ("id", "serial"):
             self.setUp()
             op = self.ready()
             channel = self.channel()
-            port = 1 if "onu 1 " in line else 7  # o serial duplicado aparece em outra porta
-            key = f"show running-config interface gpon-olt_1/8/{port}"
-            channel.responses[key] = channel.responses[key].rstrip().removesuffix("!") + line + "!"
+            if case == "id":
+                key = "show running-config interface gpon-olt_1/8/1"
+                channel.responses[key] = (channel.responses[key].rstrip().removesuffix("!")
+                                          + " onu 1 type HGU-MITRA/ASKY sn ABCD00000001\n!")
+            else:  # cadastrada em outro lugar: a OLT deixa de listá-la como pendente
+                channel.responses["show gpon onu uncfg"] = "OnuIndex Sn State"
             done = self.flow.execute(self.admin, op["op_id"])
             self.assertEqual((done["state"], channel.sent), ("failed", []), done["result"])
 

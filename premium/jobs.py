@@ -70,12 +70,14 @@ class Jobs:
 
     def wait_turn(self, job):
         """Uma coleta em curso termina primeiro, em vez de o pedido ser recusado."""
+        scheduler, oid = self.service.scheduler, job["olt_id"]
         deadline = time.monotonic() + WAIT_COLLECTION
-        while job["olt_id"] in self.service.scheduler.active:
-            if time.monotonic() >= deadline:
-                raise Conflict("A coleta não terminou a tempo. Tente novamente.")
-            self.update(job, step="Aguardando a coleta automática terminar")
-            time.sleep(0.5)
+        with scheduler.admin_waiting(oid):
+            while oid in scheduler.active:
+                if time.monotonic() >= deadline:
+                    raise Conflict("A coleta não terminou a tempo. Tente novamente.")
+                self.update(job, step="Interrompendo a coleta automática para atender agora")
+                time.sleep(0.1)
 
     def _run(self, job, work):
         try:

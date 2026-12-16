@@ -90,8 +90,8 @@ class Provisioning:
         raise Blocked("Modo somente leitura (READ_ONLY) para esta OLT. Nenhum comando foi enviado.")
 
     @contextmanager
-    def _reader(self, olt):
-        with self.service.scheduler.exclusive(olt["id"]):
+    def _reader(self, olt, *, priority=True):
+        with self.service.scheduler.exclusive(olt["id"], priority=priority):
             if self.service.simulated:
                 yield self.channel(olt["id"])
                 return

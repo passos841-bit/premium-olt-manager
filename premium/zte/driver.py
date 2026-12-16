@@ -50,6 +50,10 @@ class TransportError(DeviceError):
     """O cliente OpenSSH confirmou que não consegue se comunicar com o alvo."""
 
 
+class Preempted(DeviceError):
+    """A coleta automática cedeu a vez a uma operação do administrador."""
+
+
 class _RetryRead(DeviceError):
     pass
 
@@ -148,6 +152,7 @@ class _Session:
         self._term = None
         self._next = 0.0
         self.commands = 0  # comandos enviados nesta sessão, para medir o impacto
+        self._yield_to = olt.get("yield_to")  # só a coleta automática traz; operações nunca cedem
 
     def _check_transport(self, output):
         # LC_ALL=C no processo SSH. EOF isolado pode ser falha local, senha
@@ -206,6 +211,11 @@ class _Session:
                 pass
         raise DeviceError("Falha na conexão, autenticação ou modo privilegiado.")
 
+    def _check_yield(self):
+        if self._yield_to and self._yield_to():
+            self.close()
+            raise Preempted("Coleta adiada: há uma operação do administrador.")
+
     def _receive(self, command):
         # O prazo total não se renova a cada página. Configuração completa
         # recebe uma janela maior, limitada mesmo com paginação infinita.
@@ -215,6 +225,7 @@ class _Session:
         window = ""
         size = 0
         while time.monotonic() < deadline and size < 8_000_000:
+            self._check_yield()  # também no meio da configuração completa
             try:
                 chunk = self._term.read_nonblocking(65536, timeout=max(0, deadline-time.monotonic()))
             except pexpect.EOF:
@@ -255,6 +266,7 @@ class _Session:
     def read(self, command):
         allow(command)
         for attempt in range(2):
+            self._check_yield()
             if self._term is None:
                 self._connect()
             time.sleep(max(0, self._next - time.monotonic()))
