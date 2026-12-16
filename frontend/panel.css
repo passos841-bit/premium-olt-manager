@@ -381,6 +381,8 @@ pre { margin:16px 0; background:var(--field); border:1px solid var(--line); bord
 .setup #suggestions { display:block }
 .warnings { border:1px solid color-mix(in srgb,var(--amber) 45%,transparent); color:var(--amber); border-radius:10px; padding:10px 14px; margin:12px 0 }
 .setup pre { overflow-x:auto }
+.replace h4 { margin-top:16px }
+.replace pre.danger { border-color:currentColor }
 .confirm { border-top:1px solid var(--line); margin-top:16px; padding-top:8px }
 .checks { list-style:none; padding:0 }
 .checks li { display:flex; gap:12px; align-items:flex-start; margin:10px 0 }

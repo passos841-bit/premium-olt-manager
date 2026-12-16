@@ -161,3 +161,25 @@ Objetivo único: cadastrar **uma** ONU nova, identificada e aprovada antes. Nada
 10. Limite de tamanho de nome e descrição aceito pela C300 confirmado.
 11. Backup do painel verificado e restore-drill recente.
 12. Alguém para conferir PPPoE ou DHCP e navegação do cliente depois. Recomendável uma segunda pessoa revisar a prévia (hoje o sistema permite que o mesmo admin prepare e confirme).
+
+## Reprovisionamento individual (Fase 20, somente simulador)
+
+Tela Provisionamento, seção "Reprovisionamento individual", só para administradores.
+
+1. **Backup.** Informar serial, porta e ID. O servidor confere o inventário e lê a OLT: cadastro, interface, OMCI, unicidade do serial nas 16 portas e referências no running-config. Só há backup se as linhas forem exatamente as de um template (veip-v1, flow-v1, flow-1ge-v1). Seriais de referência são recusados.
+2. **Prévia.** Desautorização e plano de restauração completos.
+3. **Confirmação.** Serial, ID, senha e ciência de que o cliente fica sem conexão. O backup é relido e comparado.
+4. **Liberação.** `docker compose exec panel python -m premium release <op_id>` no servidor, digitando o serial. Uso único, um equipamento, 10 minutos. Não existe rota web para isso.
+5. **Execução (simulador).** `no onu`, conferência, cadastro, conferência, serviço, conferência. A cada conferência as outras ONUs da porta têm de estar iguais.
+6. **Falha.** Para no primeiro problema. Depois do `no onu` a operação fica "Restauração pendente" ou "Resultado incerto" e bloqueia o equipamento. A retomada pede leitura, nova confirmação e nova liberação, e envia só o que falta, nunca outro `no onu`. Se o ID tiver outro equipamento ou outra configuração, nada é enviado.
+
+Estados: preview, approved, executing, completed, failed, partial, uncertain, recovery, rejected, cancelled, expired, resolved. Só um reprovisionamento em aberto por OLT.
+
+**A liberação não habilita escrita.** O executor aceita apenas o simulador; na OLT real o fluxo termina em "Execução bloqueada por READ_ONLY=true".
+
+### Antes de um teste real na copa.1 (MSTC0000A001, 1/8/16:7)
+- Canal de escrita real desenvolvido e revisado à parte (não existe).
+- Respostas reais da C300 em modo de configuração, ao cadastrar, ao remover e ao ler uma ONU sem serviço. No simulador são suposições; a ONU recém-cadastrada pode trazer linhas padrão, o que faria a conferência parar antes do serviço.
+- Tempo que a ONU leva para aceitar o cadastro depois do `no onu`.
+- Itens da Fase 19: janela, pessoa no local, PPPoE e Wi-Fi anotados, SmartOLT, backup da configuração da OLT, decisão sobre `write`.
+- Enquanto isso, o teste só pode ser manual, pelo roteiro em backups/fase19/.

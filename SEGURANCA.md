@@ -46,3 +46,7 @@ A confirmação exige serial digitado, hash da prévia e a senha do painel. Tent
 ### Uma sessão por OLT (Fase 18)
 
 No painel, coleta, busca e confirmação se excluem (a segunda é recusada com "aguarde"). Entre processos do mesmo container, o driver mantém uma trava de arquivo por equipamento em /tmp: o segundo processo espera até 300 s e então desiste sem conectar. A trava não alcança o SmartOLT nem acessos manuais à OLT.
+
+## Reprovisionamento individual (Fase 20)
+
+Admin apenas. Lista fechada de comandos por etapa; `no onu` só com o ID aprovado e só na primeira etapa. Liberação temporária criada no servidor, presa a serial, porta, ID e hash dos comandos, consumida no início da execução. O backup fica no banco do painel (entra nos backups) e só contém linhas de template, portanto sem senhas de PPPoE ou Wi-Fi: uma ONU com essas linhas é recusada. READ_ONLY=true não é alterado por nada deste fluxo.

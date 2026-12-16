@@ -50,3 +50,9 @@
 
 - Trava por equipamento entre processos no driver SSH, com espera, para impedir sessões simultâneas fora do agendador.
 - Fase 18: descoberta de ONUs validada na C300 real em modo somente leitura.
+
+## 0.5.0 • 16/12/2026
+
+- Reprovisionamento individual no painel (somente simulador): backup integral por leitura, prévia, confirmação, liberação temporária de um equipamento, execução conferida, retomada de falhas e auditoria (migração 005).
+- Comando `python -m premium release`.
+- Simulador passa a remover ONU e a aceitar o formato real das respostas da C300.

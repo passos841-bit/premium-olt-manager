@@ -2,6 +2,8 @@
 
 Nunca usar este módulo como fonte de sincronização de uma OLT cadastrada.
 """
+import re
+
 from .collector import _read_inventory
 from .driver import allow
 
@@ -125,20 +127,48 @@ class SimulatedChannel(SimulatedOLT):
             self._mode = "ZXAN(gpon-onu-mng)#"
         elif command == "end":
             self._mode = "ZXAN#"
-        return "", "ZXAN(config)#" if fault == "prompt" else self._mode
+        return "", "ZXAN(inesperado)#" if fault == "prompt" else self._mode
 
     def _apply(self, command):
         words = command.split()
         if command.startswith(("interface ", "pon-onu-mng ")):
             self._target = (words[0], words[1])
-        elif command in ("exit", "end"):
+        elif command in ("exit", "end", "configure terminal"):
             self._target = None
+        elif words[:2] == ["no", "onu"] and self._target:
+            self._remove(self._target[1].removeprefix("gpon-olt_"), int(words[2]))
         elif words[0] == "onu" and self._target:
             self._register(self._target[1].removeprefix("gpon-olt_"), int(words[1]), words[3], words[5])
         elif self._target and self._target[0] == "interface":
             self._append(f"show running-config interface {self._target[1]}", f"interface {self._target[1]}", command)
         elif self._target:
             self._append(f"show onu running config {self._target[1]}", f"pon-onu-mng {self._target[1]}", command)
+
+    def _remove(self, pon, onu_id):
+        port, index = f"gpon-olt_{pon}", f"gpon-onu_{pon}:{onu_id}"
+        config = f"show running-config interface {port}"
+        found = re.search(rf"(?m)^[ \t]*onu {onu_id} type \S+ sn (\S+)[ \t]*\n", self.responses[config])
+        if not found:
+            return
+        self.responses[config] = self.responses[config].replace(found[0], "")
+        for key in (f"show gpon onu baseinfo {port}", f"show gpon onu state {port}"):
+            self.responses[key] = "".join(
+                line for line in self.responses[key].splitlines(True)
+                if not line.startswith("ONU Number")
+                and line.split()[:1] not in ([index], [f"{pon}:{onu_id}"]))
+        for key in (f"show running-config interface {index}", f"show onu running config {index}",
+                    f"show pon power attenuation {index}"):
+            self.responses.pop(key, None)
+        self.responses["show gpon onu uncfg"] += f"\n{index} {found[1]} unknown"
+
+    def install(self, pon, onu_id, serial, lines, omci, model="HGU-MITRA/ASKY"):
+        """Coloca uma ONU já configurada no simulador, para ensaiar o reprovisionamento."""
+        self._register(pon, onu_id, model, serial)
+        index = f"gpon-onu_{pon}:{onu_id}"
+        for line in lines:
+            self._append(f"show running-config interface {index}", f"interface {index}", line)
+        for line in omci:
+            self._append(f"show onu running config {index}", f"pon-onu-mng {index}", line)
 
     def _append(self, key, header, line):
         body = self.responses.get(key, header + "\n!").removesuffix("!")
@@ -147,7 +177,9 @@ class SimulatedChannel(SimulatedOLT):
     def _register(self, pon, onu_id, model, serial):
         port = f"gpon-olt_{pon}"
         index = f"gpon-onu_{pon}:{onu_id}"
-        self.responses[f"show running-config interface {port}"] += f" onu {onu_id} type {model} sn {serial}\n"
+        config = f"show running-config interface {port}"
+        # As respostas reais terminam sem quebra de linha.
+        self.responses[config] = self.responses[config].rstrip("\n") + f"\n onu {onu_id} type {model} sn {serial}\n"
         self.responses[f"show gpon onu baseinfo {port}"] += f"{index} {model} sn SN:{serial} ready\n"
         states = self.responses[f"show gpon onu state {port}"]
         rows = [line for line in states.splitlines() if not line.startswith("ONU Number")]

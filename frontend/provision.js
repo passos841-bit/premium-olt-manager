@@ -1,5 +1,6 @@
 import { html, icon, option, empty, badge, date, number } from './ui.js'
 import { canSimulate, admin } from './pages.js'
+import { maintenance } from './maintenance.js'
 /** @import { Pending, Plan, Options, Operation, OperationSummary } from './types' */
 
 const error = html`<p class="error" role="alert" hidden></p>`
@@ -30,7 +31,8 @@ export function provision(data,user,chosen='') {
     </table></div>` : empty('Nenhuma ONU aguardando autorização na última coleta.','pending')}
   </section>
   <div id="plan"></div>
-  <section class="card setup"><div class="section-head"><h2>Autorizações recentes</h2></div><div id="operations">Carregando…</div></section>`
+  <section class="card setup"><div class="section-head"><h2>Autorizações recentes</h2></div><div id="operations">Carregando…</div></section>
+  ${maintenance(data,user)}`
 }
 
 const field = (title,control,hint=null) => html`<label>${title}${control}${hint ? html`<small class="hint">${hint}</small>` : null}</label>`

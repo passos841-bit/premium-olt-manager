@@ -85,3 +85,13 @@ export type Overview = {
   audit?:{at:string; actor:string; action:string; detail:string}[]
   users?:{username:string; role:Role; active:boolean}[]
 }
+export type ReplaceState = 'preview' | 'approved' | 'executing' | 'completed' | 'failed' | 'partial' | 'uncertain' | 'recovery' | 'rejected' | 'cancelled' | 'expired' | 'resolved'
+export type ReplacementSummary = {op_id:string; olt_id:string; serial:string; pon:string; onu_id:number; state:ReplaceState; actor:string; approver:string | null; created_at:string}
+export type Replacement = ReplacementSummary & {
+  commands_hash:string; commands:Record<'deprovision' | 'register' | 'service',string[]>
+  backup:{serial:string; pon:string; onu_id:number; model:string; name:string; template:TemplateId; vlan:number; user_vlan:number
+    upload:string; download:string; registration:string; interface:string[]; omci:string[]; gpon_state:string; onu_rx:number | null; taken_at:string}
+  released:boolean; release_until:number | null; executable:boolean
+  result:{message?:string; verification?:{gpon_state:string; onu_rx:number | null}; reconciliation?:{situation:string; at:string}}
+  events:{seq:number; at:string; actor:string; step:string; outcome:string; detail:string}[]
+}

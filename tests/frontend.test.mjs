@@ -260,3 +260,17 @@ test('gráfico de Rx: períodos, lacunas sem leitura e perda de sinal real', () 
   assert.deepEqual(Object.keys(periods),['24h','7d','30d','90d','1y'])
   assert.match(tabs,/data-period="7d" aria-pressed="true"/)
 })
+
+test('reprovisionamento: só admin, conteúdo escapado e sem execução em produção', async () => {
+  const { maintenance, replacementView } = await import('../frontend/maintenance.js')
+  assert.equal(maintenance({olts:[],simulated:false}, {role:'operator'}), null)
+  const op = {op_id:'a'.repeat(32), state:'approved', executable:false, released:false, result:{}, events:[],
+    backup:{serial:'TEST00000007', pon:'1/8/2', onu_id:7, name:'<img src=x>', model:'M', template:'veip-v1', vlan:10, user_vlan:10,
+      upload:'U', download:'D', registration:'onu 7 type M sn TEST00000007', interface:['name <img src=x>'], omci:[], gpon_state:'working', onu_rx:null, taken_at:'2026-12-16T00:00:00Z'},
+    commands:{deprovision:['no onu 7'], register:[], service:[]}}
+  const page = replacementView(op).markup
+  assert.doesNotMatch(page, /<img/)
+  assert.match(page, /bloqueada por READ_ONLY=true/)
+  assert.doesNotMatch(page, /data-action="replace-run"/)
+  assert.doesNotMatch(page, /undefined|NaN|\[object Object\]/)
+})

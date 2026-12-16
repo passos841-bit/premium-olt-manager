@@ -16,6 +16,7 @@ def application(service):
     async def lifespan(app):
         service.initialize()
         service.provisioning.recover()
+        service.replacement.recover()
         if not service.simulated:
             service.scheduler.start()
         yield

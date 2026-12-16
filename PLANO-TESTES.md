@@ -61,3 +61,7 @@ PREMIUM_TEST_POSTGRES_URL=... python3 -m unittest tests.test_db_pg tests.test_re
 ## Validação operacional (Fase 18)
 
 `tests.test_zte_driver.CrossProcessLock` prova a espera e a desistência com um segundo processo. Em campo: clicar "Buscar agora" com um administrador, comparar com `show gpon onu uncfg`, e repetir quando houver uma ONU pendente.
+
+## Reprovisionamento (Fase 20)
+
+`tests/test_replacement.py`: três templates, ida e volta idêntica, configuração fora do template, referência externa, serial e ID divergentes, um equipamento por vez, liberação única e expirada, mudança depois da confirmação, desconexão, timeout, erro e prompt em cada comando com retomada, comando ignorado em silêncio, mudança em ONU vizinha, ID ocupado, reinício, produção sem escrita, papéis e ausência de rota de liberação. `tests/browser.cjs` faz o ciclo no navegador, incluindo a liberação.

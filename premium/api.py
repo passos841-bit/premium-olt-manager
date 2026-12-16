@@ -34,7 +34,15 @@ ROUTES = {
     ("POST", "check"): "Verificar a ONU por leitura",
     ("POST", "cancel"): "Cancelar prévia ou confirmação",
     ("POST", "resolve"): "Encerrar falha parcial após reconciliação",
-    ("POST", "attest"): "Registrar conferência humana de internet"
+    ("POST", "attest"): "Registrar conferência humana de internet",
+    ("GET", "replacements"): "Reprovisionamentos individuais",
+    ("GET", "replacement"): "Backup, prévia e auditoria de um reprovisionamento",
+    ("POST", "replace_prepare"): "Gerar backup e prévia (leitura)",
+    ("POST", "replace_approve"): "Confirmar desautorização ou retomada",
+    ("POST", "replace_run"): "Executar no simulador com liberação temporária",
+    ("POST", "replace_check"): "Conferir a situação por leitura",
+    ("POST", "replace_cancel"): "Cancelar o que não foi executado",
+    ("POST", "replace_resolve"): "Encerrar pendência conferida"
 }
 COOKIE = "__Host-premium"
 MAX_BODY = 16384
@@ -154,6 +162,27 @@ class Api:
         fields(data, ["op_id", "note"])
         return (flow.resolve if route == "resolve" else flow.attest)(user, data["op_id"], data["note"])
 
+    def _replacement(self, user, route, data, ip):
+        require(user, "admin")
+        flow = self.service.replacement
+        if route == "replacements":
+            fields(data, ())
+            return flow.listing()
+        if route == "replace_prepare":
+            fields(data, ["olt_id", "serial", "pon", "onu_id"])
+            return flow.prepare(user, data)
+        if route == "replace_approve":
+            fields(data, ["op_id", "serial", "onu_id", "commands_hash", "password", "accept_outage"])
+            return flow.approve(user, data, ip)
+        if route == "replace_resolve":
+            fields(data, ["op_id", "note"])
+            return flow.resolve(user, data["op_id"], data["note"])
+        fields(data, ["op_id"])
+        action = {"replacement": flow.get, "replace_run": lambda i: flow.execute(user, i),
+                  "replace_check": lambda i: flow.check(user, i),
+                  "replace_cancel": lambda i: flow.cancel(user, i)}[route]
+        return action(data["op_id"])
+
     def _process(self, user, method, route, data, ip="local"):
         svc = self.service
         actor = user["username"]
@@ -174,6 +203,8 @@ class Api:
         if route in ("options", "operations", "operation", "draft", "approve", "run_simulation", "check",
                      "cancel", "resolve", "attest"):
             return self._provisioning(user, route, data, ip)
+        if route.startswith("replace"):
+            return self._replacement(user, route, data, ip)
         if route == "discover":
             fields(data, ["olt_id"])
             return svc.discover(user, data["olt_id"])

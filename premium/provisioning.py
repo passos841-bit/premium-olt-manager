@@ -205,6 +205,11 @@ class Provisioning:
                       "AND (serial=? OR (pon=? AND onu_id=?))", oid, olt.get("last_sync") or "",
                       plan["serial"], plan["pon"], plan["onu_id"]):
                 raise Conflict("Serial ou ID recém-autorizado. Aguarde a próxima sincronização.")
+        with self.db.transaction() as tx:
+            if tx.one("SELECT 1 AS x FROM maint_ops WHERE olt_id=? AND (serial=? OR (pon=? AND onu_id=?)) "
+                      "AND state IN ('preview','approved','executing','partial','uncertain','recovery')",
+                      oid, plan["serial"], plan["pon"], plan["onu_id"]):
+                raise Conflict("Há um reprovisionamento em aberto para este serial ou ID.")
         self.inventory.reserve(oid, plan["pon"], plan["onu_id"], plan["serial"], actor)
         with self.db.transaction(write=True) as tx:
             tx.lock("provision")

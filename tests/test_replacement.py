@@ -1,0 +1,275 @@
+import json
+import time
+from unittest import TestCase, mock
+
+from premium.api import Api, COOKIE
+from premium.db import Conflict
+from premium.provisioning import Blocked
+from premium.service import Service
+from premium.zte import plans, replacer, writer
+from premium.zte.simulator import SimulatedChannel
+
+from tests import test_provisioning as base
+from tests.helpers import account, maintenance_lab
+
+PORTS = {f"1/8/{n}" for n in range(1, 17)}
+ADMIN = dict(username="admin", role="admin")
+TARGET = "TEST00000007"
+
+
+class Flow(base.Base):
+    def setUp(self):
+        super().setUp()
+        self.lab()
+
+    def lab(self):
+        self.flow = self.svc.replacement
+        self.target = maintenance_lab(self.svc)
+        self.channel = self.svc.provisioning.channel("amaro")
+        maintenance_lab(self.svc, "TEST00000008", "1/8/2", 8, "vizinha.lab")
+
+    def confirm(self, op, **changes):
+        data = dict(op_id=op["op_id"], serial=op["serial"], onu_id=op["onu_id"], commands_hash=op["commands_hash"],
+                    password=self.secret["admin"], accept_outage=True)
+        return self.flow.approve(ADMIN, dict(data, **changes), "lab")
+
+    def run_op(self, faults=None, op=None):
+        op = op or self.confirm(self.flow.prepare(ADMIN, self.target))
+        self.flow.release(op["op_id"], op["serial"])
+        self.channel.faults, self.channel._lost, self.channel._mode = dict(faults or {}), False, "ZXAN#"
+        self.channel.sent.clear()
+        return self.flow.execute(ADMIN, op["op_id"])
+
+    def configuration(self):
+        return {k: v for k, v in self.channel.responses.items() if "running-config" in k or "running config" in k}
+
+    def neighbor(self):
+        return (self.channel.responses["show running-config interface gpon-onu_1/8/2:8"],
+                self.channel.responses["show onu running config gpon-onu_1/8/2:8"])
+
+
+class Cases:
+    def test_backup_commands_and_full_cycle_restore_the_original(self):
+        op = self.flow.prepare(ADMIN, self.target)
+        self.assertEqual(op["commands"]["deprovision"],
+                         ["configure terminal", "interface gpon-olt_1/8/2", "no onu 7", "exit", "end"])
+        self.assertEqual(op["backup"]["registration"], f"onu 7 type HGU-MITRA/ASKY sn {TARGET}")
+        self.assertEqual(len(op["backup"]["interface"]) + len(op["backup"]["omci"]), 8)
+        before, neighbor = replacer.observe(self.channel, op["backup"], PORTS), self.neighbor()
+        done = self.run_op(op=self.confirm(op))
+        self.assertEqual(done["state"], "completed", done["result"])
+        self.assertEqual(replacer.observe(self.channel, op["backup"], PORTS), before)
+        self.assertEqual(self.neighbor(), neighbor)
+        self.assertEqual(sum(c.startswith("no ") for c in self.channel.sent), 1)
+        self.assertNotIn("write", self.channel.sent)
+        self.assertEqual(done["result"]["verification"]["internet"], "nao_verificada")
+        self.assertEqual(self.flow.check(ADMIN, op["op_id"])["result"]["reconciliation"]["situation"], "original")
+        events = json.dumps(done["events"]) + json.dumps(self.svc.db.audits())
+        self.assertNotIn(self.secret["admin"], events)
+
+    def test_every_template_can_be_captured_and_restored(self):
+        for template, oid in zip(plans.TEMPLATES, (21, 22, 23)):
+            serial, index = f"TEST000000{oid}", f"1/8/3:{oid}"
+            commands = plans._render(dict(base.plan(), pon="1/8/3", onu_id=oid, serial=serial, template=template,
+                                          name="Nome Com Espacos"))
+            first = commands.index(f"interface gpon-onu_{index}") + 1
+            second = commands.index(f"pon-onu-mng gpon-onu_{index}") + 1
+            self.channel.install("1/8/3", oid, serial, commands[first:commands.index("exit", first)], commands[second:-2])
+            backup = replacer.capture(self.channel, "1/8/3", oid, serial, PORTS)
+            self.channel.sent.clear()
+            replacer.execute(self.channel, backup, PORTS, lambda *a: None)
+            self.assertEqual(replacer.capture(self.channel, "1/8/3", oid, serial, PORTS), backup)
+
+    def test_anything_outside_the_template_means_no_backup(self):
+        key = "show running-config interface gpon-onu_1/8/2:7"
+        original = self.channel.responses[key]
+        for extra in (" service-port 2 vport 1 user-vlan 20 vlan 20", " qualquer linha nova"):
+            self.channel.responses[key] = original.replace("\n!", f"\n{extra}\n!")
+            with self.assertRaisesRegex(Conflict, "Restauração integral|Leitura incompleta"):
+                self.flow.prepare(ADMIN, self.target)
+        self.channel.responses[key] = original
+        self.channel.responses["show running-config"] += "\nip-host gpon-onu_1/8/2:7 x\n"
+        with self.assertRaisesRegex(Conflict, "fora dos blocos"):
+            self.flow.prepare(ADMIN, self.target)
+        self.assertEqual(self.flow.listing(), [])
+
+    def test_serial_and_id_must_match_and_only_one_equipment_at_a_time(self):
+        for wrong in (dict(onu_id=8), dict(serial="TEST00000008"), dict(pon="1/8/3"), dict(onu_id="7")):
+            with self.assertRaises((Conflict, ValueError)):
+                self.flow.prepare(ADMIN, dict(self.target, **wrong))
+        op = self.flow.prepare(ADMIN, self.target)
+        with self.assertRaisesRegex(Conflict, "um equipamento"):
+            self.flow.prepare(ADMIN, dict(self.target, serial="TEST00000008", onu_id=8))
+        self.assertNotIn(7, self.svc.inventory.available("amaro", "1/8/2"))
+        for changes in (dict(serial="TEST00000008"), dict(onu_id=8), dict(commands_hash="0" * 64),
+                        dict(accept_outage=False), dict(password="errada-errada-0000")):
+            with self.assertRaises(Conflict):
+                self.confirm(op, **changes)
+        self.assertEqual(self.flow.get(op["op_id"])["state"], "preview")
+        self.assertEqual(self.channel.sent, [])
+
+    def test_release_is_single_use_bound_and_expires(self):
+        op = self.flow.prepare(ADMIN, self.target)
+        with self.assertRaisesRegex(Conflict, "Confirme"):
+            self.flow.release(op["op_id"], TARGET)
+        op = self.confirm(op)
+        with self.assertRaisesRegex(Conflict, "Sem liberação"):
+            self.flow.execute(ADMIN, op["op_id"])
+        with self.assertRaisesRegex(Conflict, "Serial"):
+            self.flow.release(op["op_id"], "TEST00000008")
+        self.flow.release(op["op_id"], TARGET)
+        with mock.patch("premium.replacement.time.time", return_value=time.time() + 601):
+            with self.assertRaises(Conflict):
+                self.flow.execute(ADMIN, op["op_id"])
+        self.assertEqual(self.channel.sent, [])
+
+    def test_configuration_changed_after_confirmation_sends_nothing(self):
+        op = self.confirm(self.flow.prepare(ADMIN, self.target))
+        key = "show running-config interface gpon-onu_1/8/2:7"
+        self.channel.responses[key] = self.channel.responses[key].replace("description none", "description outra")
+        done = self.run_op(op=op)
+        self.assertEqual((done["state"], self.channel.sent), ("failed", []))
+
+    def test_disconnect_error_and_prompt_at_every_command_then_recovery(self):
+        total = len(sum(replacer.commands(replacer.capture(self.channel, "1/8/2", 7, TARGET, PORTS)).values(), []))
+        for fault in ("disconnect", "timeout", "error", "prompt"):
+            for number in range(1, total + 1):
+                self.svc = self.make_service()
+                self.secret = {r: account(self.svc, r)["password"] for r in ("admin", "operator")}
+                self.lab()
+                neighbor = self.neighbor()
+                done = self.run_op({number: fault})
+                label = (fault, number, done["result"].get("message"))
+                self.assertEqual(len(self.channel.sent), number, label)  # nada depois da falha
+                self.assertIn(done["state"], ("failed", "partial", "uncertain"), label)
+                self.assertEqual(self.neighbor(), neighbor, label)
+                if done["state"] == "failed":
+                    self.assertNotIn("no onu 7", self.channel.sent, label)
+                    continue
+                self.channel._lost = False
+                self.flow.check(ADMIN, done["op_id"])
+                again = self.confirm(self.flow.get(done["op_id"]))
+                self.assertEqual(again["state"], "recovery")
+                restored = self.run_op(op=again)
+                self.assertEqual(restored["state"], "completed", (label, restored["result"]))
+                self.assertEqual(replacer.observe(self.channel, done["backup"], PORTS)["situation"], "original", label)
+                self.assertNotIn("no onu 7", self.channel.sent, label)
+
+    def test_silently_ignored_commands_are_detected_by_reading(self):
+        done = self.run_op({3: "silent"})  # o no onu não foi aplicado
+        self.assertEqual(done["state"], "failed")
+        self.assertIn("não foi aplicada", done["result"]["message"])
+        self.assertEqual(replacer.observe(self.channel, done["backup"], PORTS)["situation"], "original")
+
+    def test_neighbor_change_during_operation_stops_everything(self):
+        original = self.channel._apply
+
+        def intruder(command):
+            original(command)
+            if command == "no onu 7":
+                original("interface gpon-olt_1/8/2")
+                original("no onu 8")
+
+        self.channel._apply = intruder
+        done = self.run_op()
+        self.assertEqual(done["state"], "partial")
+        self.assertIn("Outra ONU", done["result"]["message"])
+        self.assertFalse(any(c.startswith("onu ") for c in self.channel.sent))
+
+    def test_id_taken_by_another_device_blocks_restoration(self):
+        done = self.run_op({4: "disconnect"})
+        self.channel._lost = False
+        self.channel.install("1/8/2", 7, "TEST00000099", [], [])
+        self.flow.check(ADMIN, done["op_id"])
+        again = self.run_op(op=self.confirm(self.flow.get(done["op_id"])))
+        self.assertEqual((again["state"], self.channel.sent), ("partial", []))
+        self.assertEqual(self.flow.resolve(ADMIN, done["op_id"], "tratado manualmente no terminal")["state"], "resolved")
+
+    def test_restart_turns_running_into_uncertain(self):
+        op = self.confirm(self.flow.prepare(ADMIN, self.target))
+        self.flow._state(op["op_id"], "approved", "executing")
+        self.flow.recover()
+        self.assertEqual(self.flow.get(op["op_id"])["state"], "uncertain")
+
+
+class Memory(Cases, Flow):
+    pass
+
+
+class Guard(TestCase):
+    def test_closed_list_per_phase(self):
+        lab = base.laboratory()
+        maintenance_lab(lab)
+        backup = replacer.capture(lab.provisioning.channel("amaro"), "1/8/2", 7, TARGET, PORTS)
+        for phase, commands in replacer.commands(backup).items():
+            for command in commands:
+                replacer.guard(command, backup, phase)
+        for command in ("no onu 8", "no onu 7 ", "no interface gpon-olt_1/8/2", "write", "reboot",
+                        "interface gpon-olt_1/8/1", "interface gpon-onu_1/8/2:8", "no onu 7\nwrite"):
+            for phase in replacer.PHASES:
+                with self.assertRaises(writer.Refused):
+                    replacer.guard(command, backup, phase)
+        for phase in ("register", "service"):
+            with self.assertRaises(writer.Refused):
+                replacer.guard("no onu 7", backup, phase)
+        with self.assertRaises(writer.Refused):
+            replacer.execute(object(), backup, PORTS, print)
+        with self.assertRaisesRegex(writer.Refused, "protegido"):
+            replacer.capture(lab.provisioning.channel("amaro"), "1/8/1", 48, "INVP0000A002", PORTS)
+
+
+class Production(TestCase):
+    """Serviço de produção com leitor de fixtures: backup e confirmação sim, escrita nunca."""
+
+    def test_backup_and_confirmation_read_only_and_release_does_not_enable_writing(self):
+        lab = base.laboratory()
+        target = maintenance_lab(lab)
+        fake = lab.provisioning.channel("amaro")
+        svc = Service(lab.db, simulated=False)
+        secret = account(svc, "admin")["password"]
+
+        from contextlib import contextmanager
+
+        @contextmanager
+        def session(*args):
+            yield fake
+
+        with mock.patch("premium.zte.session", session), mock.patch.object(
+                svc.scheduler, "load", return_value=({}, "", "")), mock.patch.dict("os.environ", {"READ_ONLY": "true"}):
+            fake.sent.clear()
+            flow = svc.replacement
+            op = flow.prepare(ADMIN, target)
+            op = flow.approve(ADMIN, dict(op_id=op["op_id"], serial=TARGET, onu_id=7, password=secret,
+                                          commands_hash=op["commands_hash"], accept_outage=True), "lab")
+            flow.release(op["op_id"], TARGET)
+            with self.assertRaisesRegex(Blocked, "READ_ONLY"):
+                flow.execute(ADMIN, op["op_id"])
+        self.assertEqual(fake.sent, [])
+        self.assertTrue(all(c.startswith("show ") for c in fake.commands))
+        self.assertFalse(op["executable"])
+        with self.assertRaises(Blocked):
+            svc.provisioning.channel("amaro")
+
+
+class Http(TestCase):
+    def test_only_admin_and_no_release_route(self):
+        svc = base.laboratory()
+        target = maintenance_lab(svc)
+        api, headers = Api(svc), {}
+        for role in ("admin", "operator"):
+            secret = account(svc, role)["password"]
+            reply = api.handle("POST", "login", {"content-type": "application/json"}, "lab",
+                               body=json.dumps(dict(username=role, password=secret)).encode())
+            headers[role] = {"content-type": "application/json", "cookie": f"{COOKIE}={reply.cookie}",
+                             "x-csrf-token": reply.data["csrf"]}
+        body = json.dumps(target).encode()
+        self.assertEqual(api.handle("POST", "replace_prepare", headers["operator"], "lab", body=body).status, 403)
+        self.assertEqual(api.handle("GET", "replacements", headers["operator"], "lab").status, 403)
+        self.assertEqual(api.handle("POST", "replace_prepare", headers["admin"], "lab", body=body).status, 200)
+        self.assertEqual(api.handle("POST", "release", headers["admin"], "lab", body=b"{}").status, 404)
+        self.assertEqual(api.handle("POST", "replace_release", headers["admin"], "lab", body=b"{}").status, 404)
+
+
+@base.skipUnless(base._DSN, "PostgreSQL isolado não configurado")
+class Postgres(Cases, Flow):
+    make_service = base.Postgres.make_service

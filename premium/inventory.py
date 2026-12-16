@@ -267,8 +267,10 @@ def _free(tx, row, pon):
     occupied = tx.all(
         "SELECT onu_id FROM onus WHERE olt_id=? AND pon=? UNION "
         "SELECT onu_id FROM reservations WHERE olt_id=? AND pon=? AND expires_at>? UNION "
-        "SELECT onu_id FROM provision_ops WHERE olt_id=? AND pon=? AND state IN ('executing','partial','uncertain')",
-        olt["id"], pon, olt["id"], pon, int(time.time()), olt["id"], pon,
+        "SELECT onu_id FROM provision_ops WHERE olt_id=? AND pon=? AND state IN ('executing','partial','uncertain') UNION "
+        "SELECT onu_id FROM maint_ops WHERE olt_id=? AND pon=? "
+        "AND state IN ('preview','approved','executing','partial','uncertain','recovery')",
+        olt["id"], pon, olt["id"], pon, int(time.time()), olt["id"], pon, olt["id"], pon,
     )
     used = {o["onu_id"] for o in occupied}
     return [i for i in range(1, olt["max_onus"] + 1) if i not in used]

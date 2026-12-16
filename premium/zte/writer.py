@@ -78,10 +78,10 @@ def preflight(reader, plan, ports):
         raise Refused("Não foi possível conferir a situação atual na OLT.") from None
 
 
-def _send(channel, plan, commands, offset, record):
+def _send(channel, plan, commands, offset, record, check=guard):
     mode = _PRIV
     for i, command in enumerate(commands, offset):
-        guard(command, plan)
+        check(command, plan)
         if command == "configure terminal":
             expected = _CONFIG
         elif command.startswith("interface "):

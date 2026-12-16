@@ -3,11 +3,12 @@ import { dashboard, rxChart, periods } from './charts.js'
 import { prepare, titles, groups, roles, admin, needsAdmin, baseQuery, listing, results, matching, csvContent, onuDetails, onuTimeline } from './pages.js'
 import { login, newUser, disableUser, oltForm, oltBody } from './forms.js'
 import { pendingKey, provision, planForm, planBody, suggest, operationView, operationsList } from './provision.js'
+import { replacementView, replacementsList } from './maintenance.js'
 
 const root = $('#app'), dialog = $('#dialog')
 const state = {
   user:null, data:null, snapshot:null, page:'dashboard', olt:'', query:baseQuery(),
-  pending:'', options:null, operation:null, chart:{}, rxPeriod:'24h', detailRow:null, failed:false, version:0, open:false, compact:false
+  pending:'', options:null, operation:null, replacement:null, chart:{}, rxPeriod:'24h', detailRow:null, failed:false, version:0, open:false, compact:false
 }
 const mobile = matchMedia('(max-width: 960px)')
 let lastInput = Date.now()
@@ -174,7 +175,7 @@ function paint() {
     $('#search').setSelectionRange(...cursor)
   }
   if ($('#optical-onu') && state.chart.onu) loadOpticalSeries()
-  if (page==='provision' && $('#plan')) { loadProvision(); loadOperations() }
+  if (page==='provision' && $('#plan')) { loadProvision(); loadOperations(); loadReplacements() }
 }
 async function update(manual=false) {
   if (!state.user) return
@@ -262,6 +263,19 @@ async function loadOperations() {
     const items=await api('operations')
     if (node.isConnected) render(node,operationsList(items))
   } catch(e) { if (node.isConnected) node.textContent=e.message }
+}
+async function loadReplacements() {
+  const node=$('#replacements')
+  if (!node) return
+  if (state.replacement) render($('#replacement'),replacementView(state.replacement))
+  try {
+    const items=await api('replacements')
+    if (node.isConnected) render(node,replacementsList(items))
+  } catch(e) { if (node.isConnected) node.textContent=e.message }
+}
+function showReplacement(op) {
+  state.replacement=op
+  if ($('#replacement')) loadReplacements()
 }
 function showOperation(op) {
   state.operation=op
@@ -416,6 +430,11 @@ async function perform(button) {
     case 'cancel-op': showOperation(await api('cancel',{op_id:state.operation.op_id})); break
     case 'run-op': showOperation(await api('run_simulation',{op_id:state.operation.op_id})); break
     case 'check-op': showOperation(await api('check',{op_id:state.operation.op_id})); break
+    case 'replace-show': showReplacement(await api('replacement?'+new URLSearchParams({op_id:button.dataset.op}))); $('#replacement').scrollIntoView({block:'start'}); break
+    case 'replace-open': showReplacement(await api('replacement?'+new URLSearchParams({op_id:state.replacement.op_id}))); break
+    case 'replace-run': showReplacement(await api('replace_run',{op_id:state.replacement.op_id})); break
+    case 'replace-check': showReplacement(await api('replace_check',{op_id:state.replacement.op_id})); break
+    case 'replace-cancel': showReplacement(await api('replace_cancel',{op_id:state.replacement.op_id})); break
   }
 }
 
@@ -429,7 +448,7 @@ document.addEventListener('click',async event=>{
   }
   const button=event.target.closest('button[data-action]')
   if (!button || button.disabled) return
-  const guarded=['logout','sync','discover','cancel-op','run-op','check-op'].includes(button.dataset.action)
+  const guarded=['logout','sync','discover','cancel-op','run-op','check-op','replace-run','replace-check','replace-cancel'].includes(button.dataset.action)
   if (guarded) button.disabled=true
   try { await perform(button) } catch(e) { toast(e.message) }
   finally { if (guarded) button.disabled=false }
@@ -482,6 +501,15 @@ document.addEventListener('submit',async event=>{
       const operation=await api('approve',{op_id:state.operation.op_id,serial:fields.serial.trim().toUpperCase(),
         commands_hash:state.operation.commands_hash,password:fields.password,accept_warnings:form.elements.accept_warnings?.checked===true})
       showOperation(operation)
+    } else if (endpoint==='replace') {
+      showReplacement(await api('replace_prepare',{olt_id:fields.olt_id,serial:fields.serial.trim().toUpperCase(),
+        pon:fields.pon.trim(),onu_id:Number(fields.onu_id)}))
+    } else if (endpoint==='replace-approve') {
+      showReplacement(await api('replace_approve',{op_id:state.replacement.op_id,serial:fields.serial.trim().toUpperCase(),
+        onu_id:Number(fields.onu_id),commands_hash:state.replacement.commands_hash,password:fields.password,
+        accept_outage:form.elements.accept_outage?.checked===true}))
+    } else if (endpoint==='replace-resolve') {
+      showReplacement(await api('replace_resolve',{op_id:state.replacement.op_id,note:fields.note}))
     } else if (['resolve','attest'].includes(endpoint)) {
       showOperation(await api(endpoint,{op_id:state.operation.op_id,note:fields.note}))
     } else if (['olts','users','disable'].includes(endpoint)) {

@@ -4,6 +4,7 @@ from .auth import Auth
 from .db import Conflict, Database
 from .inventory import Inventory
 from .provisioning import Provisioning
+from .replacement import Replacement
 from .sync import Scheduler, BATCH
 
 LISTS = ("cards", "ports", "models", "profiles", "vlans", "onus", "pending", "history", "alarms")
@@ -28,6 +29,7 @@ class Service:
         self.simulated = simulated
         self.scheduler = Scheduler(self.inventory, db)
         self.provisioning = Provisioning(self)
+        self.replacement = Replacement(self)
 
     def initialize(self):
         self.db.init()

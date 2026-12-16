@@ -227,3 +227,21 @@ Nenhuma ONU desautorizada ou alterada. READ_ONLY=true. Uma sessão de leitura na
 **Não garantido.** Ajustes internos da ONU (PPPoE, Wi-Fi), registros do SmartOLT, aceitação dos comandos pela C300 (nunca executados).
 
 **Pendente do administrador.** Escolher ONU e janela; confirmar acesso local, PPPoE e Wi-Fi anotados, situação no SmartOLT, backup da configuração da OLT; decidir quem executa (o painel não tem escrita nem desautorização).
+
+## Fase 20 • Reprovisionamento individual em simulação • 16/12/2026
+
+Publicado no painel. READ_ONLY=true. Nenhuma desautorização ou autorização real; nenhum comando novo enviado à OLT. Fluxo em PROVISIONAMENTO.md.
+
+**Feito.** replacement.py, zte/replacer.py, migração 005, tela maintenance.js, comando `release`, simulador com remoção.
+
+**Decisões.** Backup só de configuração idêntica a um template; liberação criada apenas no servidor, uso único e um equipamento; retomada nunca repete `no onu`; um reprovisionamento em aberto por OLT.
+
+**Evidências.**
+- 182 testes Python (43 de PostgreSQL ignorados na execução comum); 98 de 98 no PostgreSQL isolado; frontend 14 de 14; browser.cjs com o ciclo completo e liberação.
+- Ensaio com as respostas reais da copa.1 (leitura da Fase 19) em memória: restauração igual ao roteiro manual, 24 comandos, 96 falhas injetadas e recuperadas, quatro vizinhas intactas.
+- Migração 005 em cópia do banco real: dados idênticos, 3 tabelas novas.
+- Produção: 279 ONUs, maint_ops 0, sem canal de escrita, 18 de 18 comandos recusados pelo terminal real.
+
+**Não validado.** "Gerar backup e prévia" pelo painel contra a OLT real (o running-config global completo não passou pelo novo código), comportamento da C300 em modo de configuração, ONU recém-cadastrada e sem serviço, SmartOLT.
+
+**Retomada.** `cd /root/premium-olt-manager && docker compose ps && python3 -m unittest discover -v && node tests/frontend.test.mjs && node tests/browser.cjs`

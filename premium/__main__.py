@@ -8,7 +8,7 @@ import warnings
 from pathlib import Path
 
 from . import backup, settings
-from .db import Database, DatabaseError
+from .db import Conflict, Database, DatabaseError
 from .service import Service
 
 
@@ -40,6 +40,7 @@ def main():
         sub.add_parser(action)
     sub.add_parser("admin").add_argument("username")
     sub.add_parser("verify").add_argument("folder", type=Path)
+    sub.add_parser("release").add_argument("op_id")
     restore = sub.add_parser("restore-local")
     restore.add_argument("folder", type=Path)
     restore.add_argument("destination", type=Path)
@@ -58,6 +59,14 @@ def main():
     if args.action == "init":
         svc.initialize()
         print("Estrutura inicializada. Somente leitura.")
+    elif args.action == "release":
+        value = input("Digite o serial do equipamento para liberar: ").strip().upper()
+        try:
+            svc.replacement.release(args.op_id, value)
+        except (Conflict, ValueError) as exc:
+            sys.exit(str(exc))
+        print("Liberação de uso único criada: somente este equipamento, por 10 minutos. "
+              "READ_ONLY continua ativo e não existe canal de escrita para a OLT real.")
     elif args.action == "compare":
         from .reconcile import report
         try:

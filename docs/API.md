@@ -23,6 +23,12 @@ Origem HTTPS do painel. O contrato dos objetos está em [contract.md](contract.m
 | POST /api/run_simulation | admin | op_id | executa só no simulador; em produção responde 409 |
 | POST /api/check, /api/cancel | operator | op_id | verificação por leitura, cancelamento |
 | POST /api/resolve, /api/attest | admin | op_id e note | encerra falha parcial, registra conferência humana |
+| GET /api/replacements, /api/replacement | admin | nenhuma ou op_id | reprovisionamentos e detalhe |
+| POST /api/replace_prepare | admin | olt_id, serial, pon, onu_id | backup e prévia por leitura |
+| POST /api/replace_approve | admin | op_id, serial, onu_id, commands_hash, password, accept_outage | confirmação ou retomada |
+| POST /api/replace_run | admin | op_id | só simulador, exige liberação criada no servidor |
+| POST /api/replace_check, /api/replace_cancel | admin | op_id | leitura de conferência, cancelamento |
+| POST /api/replace_resolve | admin | op_id e note | encerra pendência |
 | GET /api/users | admin | nenhuma | contas sem hashes |
 | POST /api/users | admin | username, password e role | confirmação |
 | POST /api/disable | admin | username | desativação e revogação |
