@@ -149,6 +149,7 @@ export function operationView(op, user) {
     ${verification(op.state==='authorized' ? op.result.verification : op.result.reconciliation, op.result.internet_attested)}
     ${['authorized','partial','uncertain'].includes(op.state) ? html`<button type="button" data-action="check-op">${open?'Reconciliar por leitura':'Verificar novamente'}</button>` : null}
     ${open ? html`<p class="warnings">Nada é repetido ou desfeito automaticamente. ID e serial seguem bloqueados até a resolução manual.</p>` : null}
+    ${open && admin(user) && op.recovery_op ? html`<button type="button" class="primary" data-action="replace-show" data-op="${op.recovery_op}">Recuperar autorização</button>` : null}
     ${open && admin(user) && op.result.reconciliation ? noteForm('resolve','O que foi conferido e corrigido','Encerrar pendência') : null}
     ${op.state==='authorized' && admin(user) && !op.result.internet_attested ? noteForm('attest','Como o acesso do cliente foi conferido','Registrar conferência') : null}
     <h3>Auditoria da operação</h3>

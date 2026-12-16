@@ -71,7 +71,8 @@ export function replacementView(op) {
     ${b.definitive ? html`<pre class="danger">${op.commands.deprovision.join('\n')}</pre>` : html`<details><summary>Backup da configuração (${date(b.taken_at)}) e comandos</summary>
       <pre>${[b.registration,`interface gpon-onu_${b.pon}:${b.onu_id}`,...b.interface.map(l=>' '+l),`pon-onu-mng gpon-onu_${b.pon}:${b.onu_id}`,...b.omci.map(l=>' '+l)].join('\n')}</pre>
       ${steps}<p class="sub">Sem <code>write</code>. Outra ONU da porta mudando durante a operação interrompe tudo.</p></details>`}
-    ${runnable ? op.executable ? html`<form id="replace-run-form" method="post" class="confirm">
+    ${op.authorization ? veipPanel(op, runnable) : null}
+    ${runnable && !op.np_error ? op.executable ? html`<form id="replace-run-form" method="post" class="confirm">
       <h4>${open ? 'Retomar a operação (envia somente o que falta)' : 'Confirmar e executar'}</h4><div class="fields">
         <label>Digite o serial<input name="serial" required autocomplete="off" spellcheck="false"></label>
         <label>Sua senha do painel<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label></div>
@@ -91,6 +92,23 @@ export function replacementView(op) {
       <thead><tr>${['Quando','Quem','Passo','Resultado','Detalhe'].map(t=>html`<th>${t}</th>`)}</tr></thead>
       <tbody>${op.events.map(e=>html`<tr><td>${date(e.at)}</td><td>${e.actor}</td><td>${e.step}</td><td>${e.outcome}</td><td>${e.detail}</td></tr>`)}</tbody></table></div>
   </div>`
+}
+
+function veipPanel(op, runnable) {
+  const d = op.result.diagnosis
+  return html`${op.np_error && runnable ? html`<p class="warnings">A OLT recusou o switchport-bind (63865-GPONRM, Execute error in NP). Repetir o comando não resolve.</p>` : null}
+    <button type="button" data-action="veip-diagnose">Diagnosticar VEIP</button>
+    ${d ? html`<dl class="facts">${[['GPON',d.state],['OMCC',d.omcc],['VEIP declarada pela HGU',d.veip_number ?? 'não informada'],
+      ['Portas Ethernet',d.eth_number ?? '—'],['Equipamento',d.equipment ?? '—'],['Config state (OLT)',d.config_state ?? '—'],
+      ['Falta aplicar',d.missing.length ? d.missing.join('; ') : 'nada']].map(([k,v])=>html`<div><small>${k}</small><strong>${v}</strong></div>`)}</dl>
+      <p class="sub">Lido em ${date(d.at)}. Nenhuma dessas leituras comprova navegação.</p>` : null}
+    ${runnable && op.executable ? html`${op.veip_attempts >= 2 ? html`<p class="warnings">Limite de reinícios atingido: só a conferência, sem novo reboot. Se o switchport-bind ainda faltar, verifique a HGU no local.</p>` : null}<form id="veip-form" method="post" class="confirm">
+      <h4>Recuperar VEIP</h4>
+      <p class="sub">Reinicia somente esta HGU e envia o que falta durante o reinício. Não desautoriza. O cliente fica sem conexão por alguns minutos.</p>
+      <div class="fields"><label>Digite o serial<input name="serial" required autocomplete="off" spellcheck="false"></label>
+        <label>Sua senha do painel<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label></div>
+      <label class="check"><input type="checkbox" name="accept_reboot" required>Autorizo reiniciar somente esta HGU.</label>
+      ${error}<footer class="form-footer"><button type="submit" class="primary">${icon('power',17)}Recuperar VEIP</button></footer></form>` : null}`
 }
 
 const jobKinds = { backup:'Lendo a configuração desta ONU', confirm:'Conferindo na OLT antes de confirmar', check:'Conferindo a situação na OLT',

@@ -204,7 +204,12 @@ class Provisioning:
         with self.db.transaction() as tx:
             events = tx.all("SELECT seq,at,actor,step,outcome,detail FROM provision_events "
                             "WHERE op_id=? ORDER BY seq", op_id)
+        with self.db.transaction() as tx:
+            waiting = tx.one("SELECT op_id FROM maint_ops WHERE olt_id=? AND serial=? AND state IN "
+                             "('partial','uncertain','recovery') ORDER BY created_at DESC LIMIT 1",
+                             op["olt_id"], op["serial"])
         return dict(op, events=events, register_commands=register, service_commands=service,
+                    recovery_op=waiting["op_id"] if waiting else None,
                     executable=self.writable(op), simulated=self.service.simulated)
 
     # --- operações ------------------------------------------------------
@@ -342,6 +347,7 @@ class Provisioning:
                     result = writer.execute(channel, plan, {p["pon"] for p in snapshot["ports"]}, record)
                 self._result(op_id, "verification", result)
                 state, message = "authorized", "ONU autorizada. Internet não verificada."
+                self.service.replacement.enroll(olt, plan, result.get("gpon_state", "unknown"))
             except writer.Refused as error:
                 state, message = "failed", str(error)
                 record("execução", "recusada sem alterações", error)

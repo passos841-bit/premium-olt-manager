@@ -280,3 +280,9 @@ def optical(raw):
         require(match)
         result["olt_" + left], result["onu_" + right], result[direction + "_loss"] = map(float, match.groups())
     return result
+
+
+def field(raw, key):
+    """Valor de uma linha "chave: valor" das telas de detalhe. None quando não aparece."""
+    match = re.search(rf"(?m)^\s*{re.escape(key)}:[ \t]*(.*?)\s*$", raw)
+    return match[1][:60] if match and match[1] else None

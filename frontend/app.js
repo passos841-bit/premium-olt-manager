@@ -304,7 +304,7 @@ async function autoDiscover() {
     if (!state.operation && !state.pending && !dialog.open) paint()
   } catch { /* a busca manual mostra o erro */ }
 }
-const busy = on => document.querySelectorAll('#replace-run-form button[type=submit],[data-action=onu-act],[data-action=run-op]')
+const busy = on => document.querySelectorAll('#replace-run-form button[type=submit],#veip-form button[type=submit],[data-action=onu-act],[data-action=run-op]')
   .forEach(button=>{button.disabled=on})
 /** Acompanha a leitura em segundo plano. Falhas de rede na consulta não a interrompem. */
 async function followJob(job) {
@@ -335,7 +335,7 @@ async function followJob(job) {
     else {
       const op=await api('replacement?'+query)
       showReplacement(op)
-      if (op.kind==='remove' && op.state==='completed') {  // some das autorizadas e entra nas não autorizadas
+      if ((op.kind==='remove' || op.kind==='restore') && op.state==='completed') {  // some das autorizadas e entra nas não autorizadas
         state.snapshot=await api('overview')
         state.data=prepare(state.snapshot,state.olt)
         $('.onu-actions')?.remove()
@@ -521,6 +521,7 @@ async function perform(button) {
     case 'check-op': showOperation(await api('check',{op_id:state.operation.op_id})); break
     case 'replace-show': showReplacement(await api('replacement?'+new URLSearchParams({op_id:button.dataset.op}))); $('#replacement').scrollIntoView({block:'start'}); break
     case 'replace-open': showReplacement(await api('replacement?'+new URLSearchParams({op_id:state.replacement.op_id}))); break
+    case 'veip-diagnose': showReplacement(await api('veip_diagnosis',{op_id:state.replacement.op_id})); break
     case 'replace-check': followJob(await api('replace_verify',{op_id:state.replacement.op_id})); break
     case 'replace-cancel': showReplacement(await api('replace_cancel',{op_id:state.replacement.op_id})); break
   }
@@ -536,7 +537,7 @@ document.addEventListener('click',async event=>{
   }
   const button=event.target.closest('button[data-action]')
   if (!button || button.disabled) return
-  const guarded=['logout','sync','discover','cancel-op','run-op','check-op','onu-act','replace-restore','replace-check','replace-cancel'].includes(button.dataset.action)
+  const guarded=['logout','sync','discover','cancel-op','run-op','check-op','onu-act','veip-diagnose','replace-restore','replace-check','replace-cancel'].includes(button.dataset.action)
   if (guarded) button.disabled=true
   try { await perform(button) } catch(e) { toast(e.message) }
   finally { if (guarded) button.disabled=false }
@@ -578,7 +579,7 @@ document.addEventListener('submit',async event=>{
   button.disabled=true
   const fields=Object.fromEntries(new FormData(form))
   const endpoint=form.getAttribute('id').replace('-form','')
-  const apiRoute={rename:'replace_start',speed:'replace_start','replace-run':'replace_run'}[endpoint] ?? endpoint
+  const apiRoute={rename:'replace_start',speed:'replace_start','replace-run':'replace_run',veip:'veip_recover'}[endpoint] ?? endpoint
   const label=button.innerHTML
   if (OLT_READS.includes(apiRoute)) button.textContent='Lendo a OLT… pode levar 1 minuto'
   try {
@@ -598,6 +599,10 @@ document.addEventListener('submit',async event=>{
     } else if (endpoint==='replace-run') {
       followJob(await api('replace_run',{op_id:state.replacement.op_id,serial:fields.serial.trim().toUpperCase(),
         commands_hash:state.replacement.commands_hash,password:fields.password}))
+    } else if (endpoint==='veip') {
+      followJob(await api('veip_recover',{op_id:state.replacement.op_id,serial:fields.serial.trim().toUpperCase(),
+        commands_hash:state.replacement.commands_hash,password:fields.password,
+        accept_reboot:form.elements.accept_reboot?.checked===true}))
     } else if (endpoint==='replace-resolve') {
       showReplacement(await api('replace_resolve',{op_id:state.replacement.op_id,note:fields.note}))
     } else if (['resolve','attest'].includes(endpoint)) {
@@ -610,7 +615,7 @@ document.addEventListener('submit',async event=>{
   } catch(e) {
     showError(form,e.message)
     // O servidor pode ter concluído mesmo sem a resposta chegar: mostrar o que existe.
-    if (apiRoute.startsWith('replace')) loadReplacements()
+    if (apiRoute.startsWith('replace') || apiRoute==='veip_recover') { if (apiRoute!=='veip_recover') loadReplacements() }
     else if (apiRoute==='approve' || apiRoute==='draft') loadOperations()
   } finally {
     button.innerHTML=label

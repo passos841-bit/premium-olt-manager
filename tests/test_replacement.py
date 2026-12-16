@@ -211,7 +211,7 @@ class Cases:
         done = self.run_op(op=pending)
         self.assertEqual(done["state"], "completed", done["result"])
         self.assertFalse(any(c.startswith(("no onu", "onu ")) for c in self.channel.sent))
-        self.assertEqual(flow.get(draft["op_id"])["state"], "resolved")
+        self.assertEqual(flow.get(draft["op_id"])["state"], "authorized")
 
     def test_configuration_changed_after_confirmation_sends_nothing(self):
         op = self.flow.prepare(ADMIN, self.target)

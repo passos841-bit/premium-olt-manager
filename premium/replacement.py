@@ -15,6 +15,7 @@ from .zte import channel as controlled, parsers, replacer, writer
 
 TTL = 600
 PENDING_TRIES, PENDING_WAIT = 12, 5.0  # até 1 minuto
+VEIP_ATTEMPTS = 2  # reinícios por operação; depois disso é caso de ir ao local
 OPEN = ("preview", "approved", "executing", "partial", "uncertain", "recovery")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.\-]{0,63}")
 _DESCRIPTION = re.compile(r"[A-Za-z0-9 _.\-]{1,128}")
@@ -110,7 +111,42 @@ class Replacement:
                             op_id)
         op["result"].pop("fingerprint", None)  # só hashes, de uso interno
         return dict(op, kind=replacer.kind_of(op["backup"]), simulated=self.service.simulated, events=events,
+                    **self._authorization(op, events),
                     commands=replacer.commands(op["backup"]), executable=self.provisioning.writable(op))
+
+    def _authorization(self, op, events):
+        """É a retomada de uma autorização nova? A OLT já respondeu 63865 ao serviço?"""
+        with self.db.transaction() as tx:
+            row = tx.one("SELECT op_id FROM provision_ops WHERE olt_id=? AND serial=? AND pon=? AND onu_id=? "
+                         "AND state IN ('partial','uncertain') ORDER BY created_at DESC LIMIT 1",
+                         op["olt_id"], op["serial"], op["pon"], op["onu_id"])
+            sources = tx.all("SELECT detail FROM provision_events WHERE op_id=?", row["op_id"]) if row else []
+        authorization = bool(row) and replacer.kind_of(op["backup"]) == "restore"
+        np_error = authorization and any("63865" in e["detail"] for e in [*sources, *events])
+        attempts = sum(e["step"] == "recuperação VEIP" and e["outcome"] == "reinício solicitado" for e in events)
+        return dict(authorization=authorization, np_error=np_error, veip_attempts=attempts)
+
+    def diagnose(self, user, op_id):
+        """Só leituras: configuração que falta, GPON, OMCC e o que a HGU declara sobre a VEIP."""
+        op = self._load(op_id)
+        olt = self.service.lookup(op["olt_id"])
+        with self.provisioning._reader(olt) as reader:
+            try:
+                found = replacer.diagnose(reader, op["backup"])
+            except Exception:
+                raise Conflict("Leitura incompleta. Repita o diagnóstico.") from None
+        self._result(op_id, "diagnosis", dict(found, at=now_iso()))
+        self._event(op_id, user["username"], "diagnóstico da VEIP", f'{found["state"]}, OMCC {found["omcc"]}',
+                    f'VEIP declarada {found["veip_number"]}; faltam {len(found["missing"])} linhas')
+        return self.get(op_id)
+
+    def start_recover(self, user, data, ip):
+        op = self._authorize(user, data, ip, veip=True)
+        return self.jobs.start("execute", op["olt_id"], ("execute", op["op_id"]),
+                               lambda job: self._execute(user, op, job, veip=True)["op_id"])
+
+    def recover_veip(self, user, data, ip):
+        return self._execute(user, self._authorize(user, data, ip, veip=True), veip=True)
 
     def _request(self, data):
         """Conferências que não precisam da OLT: erros aparecem na hora."""
@@ -299,13 +335,44 @@ class Replacement:
                        json.dumps(backup), replacer.digest(backup), actor, now_iso(), now_iso(), 0)
         self._event(op_id, actor, "autorização interrompida", "pendente de retomada")
 
-    def _close_authorization(self, op):
+    def enroll(self, olt, plan, state):
+        """Grava a HGU confirmada na lista de autorizadas e a tira das não autorizadas."""
+        snapshot = self.inventory.snapshot(olt["id"])
+        sample = {k: plan[k] for k in ("serial", "pon", "onu_id", "model", "name", "description", "vlan",
+                                       "user_vlan", "upload", "download", "template") if k in plan}
+        sample.update(rack=next((p["rack"] for p in snapshot["ports"] if p["pon"] == plan["pon"]), 1),
+                      admin="enable", state=state, last_state=state,
+                      services=[dict(service_port=1, user_vlan=plan["user_vlan"], vlan=plan["vlan"])])
+        self.inventory.register(olt["id"], sample)
+        self.inventory.update_pending(olt["id"], [dict(pon=p["pon"], serial=p["serial"])
+                                                  for p in snapshot["pending"] if p["serial"] != plan["serial"]])
+
+    def _finish_authorization(self, olt, op, result, record):
+        """Cadastro no banco e fim da pendência. Configuração aceita não é serviço comprovado."""
+        self.enroll(olt, op["backup"], result["gpon_state"])
+        found = None
+        try:
+            with self.provisioning._reader(olt) as reader:
+                found = replacer.diagnose(reader, op["backup"])
+            self._result(op["op_id"], "diagnosis", dict(found, at=now_iso()))
+        except Exception:
+            record("diagnóstico da VEIP", "não realizado")
+        veip = found["veip_number"] if found and found["veip_number"] is not None else "não informada"
+        message = (f'Configuração aplicada e igual à planejada. GPON {result["gpon_state"]}, OMCC {result["omcc"]}. '
+                   f'VEIP declarada pela HGU: {veip}. Funcionamento da VEIP e navegação NÃO confirmados: '
+                   "teste com o cliente.")
         with self.db.transaction(write=True) as tx:
             tx.lock("provision")
             tx.lock("inventory")
-            tx.execute("UPDATE provision_ops SET state='resolved',updated_at=? WHERE olt_id=? AND serial=? "
-                       "AND state IN ('partial','uncertain')", now_iso(), op["olt_id"], op["serial"])
+            for row in tx.all("SELECT op_id,result FROM provision_ops WHERE olt_id=? AND serial=? AND state IN "
+                              "('partial','uncertain')", op["olt_id"], op["serial"]):
+                saved = dict(json.loads(row["result"]), message=message, verification=dict(
+                    checked=True, registered=True, configured=True, template=True, gpon_state=result["gpon_state"],
+                    onu_rx=result["onu_rx"], internet="nao_verificada"))
+                tx.execute("UPDATE provision_ops SET state='authorized',result=?,updated_at=? WHERE op_id=?",
+                           json.dumps(saved), now_iso(), row["op_id"])
             tx.execute("DELETE FROM reservations WHERE olt_id=? AND serial=?", op["olt_id"], op["serial"])
+        return message
 
     def cancel(self, user, op_id):
         op = self._load(op_id)
@@ -318,7 +385,7 @@ class Replacement:
         self._event(op_id, user["username"], "cancelamento", "cancelada")
         return self.get(op_id)
 
-    def _authorize(self, user, data, ip):
+    def _authorize(self, user, data, ip, *, veip=False):
         """Tudo o que depende da pessoa, incluindo a senha, antes de falar com a OLT."""
         op = self._load(data["op_id"])
         actor = user["username"]
@@ -327,6 +394,16 @@ class Replacement:
             raise Conflict("A operação expirou ou já foi tratada.")
         if data["serial"] != op["serial"] or data["commands_hash"] != op["commands_hash"]:
             raise Conflict("Serial ou prévia não correspondem à operação.")
+        with self.db.transaction() as tx:
+            events = tx.all("SELECT step,outcome,detail FROM maint_events WHERE op_id=?", op["op_id"])
+        about = self._authorization(op, events)
+        if veip:
+            if not about["authorization"] or op["state"] == "preview":
+                raise Conflict("A recuperação da VEIP vale só para uma autorização interrompida.")
+            if data.get("accept_reboot") is not True:
+                raise Conflict("Confirme que esta HGU pode ser reiniciada.")
+        elif about["np_error"]:
+            raise Conflict("A OLT recusou o serviço (63865). Repetir não resolve: use Recuperar VEIP.")
         if not self.service.auth.confirm(actor, data["password"], ip):
             self.db.audit(actor, "maintenance.password_refused", op["olt_id"])
             raise Conflict("Senha não confirmada.")
@@ -343,7 +420,7 @@ class Replacement:
         """Confirma com a senha e executa (ou retoma) a operação."""
         return self._execute(user, self._authorize(user, data, ip))
 
-    def _execute(self, user, op, job=None):
+    def _execute(self, user, op, job=None, *, veip=False):
         op_id, actor, state, backup = op["op_id"], user["username"], op["state"], op["backup"]
         olt = self.service.lookup(op["olt_id"])
         ports = self._ports(olt["id"])
@@ -352,8 +429,14 @@ class Replacement:
         restore = resume and kind in ("reprovision", "restore")
         removal = "deprovision" in plan and not restore
         allowed = sum((lines for phase, lines in plan.items() if phase != "deprovision" or removal), [])
+        with self.db.transaction() as tx:
+            events = tx.all("SELECT step,outcome,detail FROM maint_events WHERE op_id=?", op_id)
+        about = self._authorization(op, events)
+        authorization, attempts = about["authorization"], about["veip_attempts"]
+        if veip:
+            allowed, removal = replacer.veip_commands(backup), False
         grant = controlled.Grant(olt["id"], op["serial"], op["pon"], op["onu_id"], frozenset(allowed),
-                                 removal=removal, reboot=kind == "reboot")
+                                 removal=removal, reboot=veip or kind == "reboot")
 
         sends = sum(len(lines) for phase, lines in plan.items() if phase != "deprovision" or removal)
         checks = {"remove": 2, "reprovision": 5 if resume else 7, "restore": 5, "reboot": 2}.get(kind, 3)
@@ -379,7 +462,11 @@ class Replacement:
                     sent = channel.sent
                     if self.service.simulated:
                         sent.clear()
-                    result = replacer.execute(channel, backup, ports, record, restore_only=restore)
+                    if veip:
+                        result = replacer.recover_veip(channel, backup, ports, record,
+                                                       reboot_allowed=attempts < VEIP_ATTEMPTS)
+                    else:
+                        result = replacer.execute(channel, backup, ports, record, restore_only=restore)
                     # Cada conferência releu a porta e teria interrompido se outra ONU dela mudasse.
                     self._result(op_id, "preservation", dict(preserved=result["neighbors"], changed=0, others=[],
                                                              pon=op["pon"], at=now_iso()))
@@ -404,12 +491,14 @@ class Replacement:
             final, message = self._conclude_removal(olt, op, final, message, record)
             if final != stored:
                 self._state(op_id, stored, final)
+        if final == "completed" and authorization:
+            message = self._finish_authorization(olt, op, result, record)
         self._result(op_id, "message", message)
         self.db.audit(actor, "maintenance." + final, f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]} {kind}')
         if final == "completed" and kind != "remove":
-            self._reflect(op, kind, result)
+            if not authorization:
+                self._reflect(op, kind, result)
             if kind == "restore":
-                self._close_authorization(op)
                 if not self.service.simulated:
                     with suppress(Conflict):
                         self.service.scheduler.request(olt["id"], actor)

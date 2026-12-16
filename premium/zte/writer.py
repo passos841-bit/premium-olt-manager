@@ -124,6 +124,10 @@ def _send(channel, plan, commands, offset, record, check=guard):
         if prompt != expected or not _accepted(command, output):
             # Os comandos não carregam senhas; a resposta é mensagem da CLI, e é o que permite diagnosticar.
             record(f"comando {i}", "resposta inesperada", f"prompt {str(prompt)[:40]!r} saída {str(output)[:120]!r}")
+            if "%Code 63865" in str(output):
+                raise Aborted(f"A OLT recusou o comando {i} ({command.split()[0]}) com 63865-GPONRM, Execute error "
+                              "in NP. A configuração ficou incompleta e o comando não será repetido sozinho. "
+                              "Use Recuperar VEIP.", uncertain=False)
             raise Aborted(f"Resposta inesperada ao comando {i}. Execução interrompida.", uncertain=False)
         record(f"comando {i}", "confirmado", "")
         mode = prompt

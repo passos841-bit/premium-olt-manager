@@ -83,5 +83,5 @@ export const themeButton = () => document.documentElement.dataset.theme === 'dar
 
 // Estas rotas leem a OLT dentro da requisição e o servidor pode esperar até 300 s por outra sessão.
 // O reprovisionamento (~35 s na C300) roda em segundo plano e é apenas consultado.
-export const OLT_READS = ['approve','check','discover','onu_live']
+export const OLT_READS = ['approve','check','discover','onu_live','veip_diagnosis']
 export const timeoutFor = endpoint => OLT_READS.includes(endpoint) ? 360000 : 20000

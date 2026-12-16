@@ -41,6 +41,8 @@ ROUTES = {
     ("POST", "replace_start"): "Gerar backup e prévia de uma operação (leitura)",
     ("POST", "replace_run"): "Confirmar com senha e executar ou retomar",
     ("POST", "onu_live"): "Consultar configuração e sinal agora",
+    ("POST", "veip_diagnosis"): "Diagnosticar VEIP de uma autorização interrompida (leitura)",
+    ("POST", "veip_recover"): "Reiniciar a HGU confirmada e enviar só o que falta",
     ("GET", "replacement_job"): "Progresso de uma leitura em segundo plano",
     ("GET", "replacement_jobs"): "Leituras em andamento",
     ("POST", "replace_verify"): "Conferir a situação por leitura",
@@ -177,6 +179,12 @@ class Api:
         if route == "replacement_job":
             fields(data, ["job_id"])
             return flow.jobs.get(data["job_id"])
+        if route == "veip_diagnosis":
+            fields(data, ["op_id"])
+            return flow.diagnose(user, data["op_id"])
+        if route == "veip_recover":
+            fields(data, ["op_id", "serial", "commands_hash", "password", "accept_reboot"])
+            return flow.start_recover(user, data, ip)
         if route == "onu_live":
             fields(data, ["olt_id", "serial", "pon", "onu_id"])
             return flow.live(user, data)
@@ -214,7 +222,7 @@ class Api:
         if route in ("options", "operations", "operation", "draft", "approve", "run_simulation", "check",
                      "cancel", "resolve", "attest"):
             return self._provisioning(user, route, data, ip)
-        if route.startswith("replace") or route == "onu_live":
+        if route.startswith(("replace", "veip_")) or route == "onu_live":
             return self._replacement(user, route, data, ip)
         if route == "discover":
             fields(data, ["olt_id"])

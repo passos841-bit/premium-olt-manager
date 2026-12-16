@@ -108,6 +108,13 @@ def commands(backup):
     return dict(deprovision=removal, register=register, service=service)
 
 
+def veip_commands(backup):
+    """Tudo o que a recuperação da VEIP pode enviar. Não há remoção nem novo cadastro."""
+    index = f"gpon-onu_{_index(backup)}"
+    return ["configure terminal", f"interface {index}", *backup["interface"], f"pon-onu-mng {index}",
+            *backup["omci"], "reboot", "exit", "end"]
+
+
 def digest(backup):
     keys = ("serial", "pon", "onu_id", "registration", "interface", "omci")
     content = [{k: backup[k] for k in keys}, commands(backup)]
@@ -121,6 +128,8 @@ def guard(command, backup, phase):
     pon, index, onu_id = backup["pon"], _index(backup), backup["onu_id"]
     allowed = (phase == "deprovision" and command == f"no onu {onu_id}") or (
         kind_of(backup) == "reboot" and command == "reboot")
+    if phase == "veip":
+        allowed = command == "reboot"
     if (type(command) is not str or not command or len(command) > 200 or not command.isprintable()
             or any(c in command for c in ";|?!`$&<>\\\"'")
             or (writer._FORBIDDEN.match(command) and not allowed)):
@@ -130,7 +139,8 @@ def guard(command, backup, phase):
         raise Refused("Comando aponta para outro equipamento.")
     if command.startswith("onu ") and command != backup["registration"]:
         raise Refused("Somente o cadastro original é permitido.")
-    if command not in commands(backup).get(phase, ()):
+    closed = veip_commands(backup) if phase == "veip" else commands(backup).get(phase, ())
+    if command not in closed:
         raise Refused("Comando fora da prévia confirmada.")
 
 
@@ -501,3 +511,101 @@ def _final_check(channel, backup, ports, baseline, record, sleep):
             break
         sleep(ONLINE_WAIT)
     _expect(channel, backup, ports, baseline, "original", record, "conferência final")
+
+
+REBOOT_TRIES, REBOOT_WAIT = 30, 3.0  # até a HGU sair de working
+
+
+def _row(channel, backup):
+    try:
+        return parsers.states(channel.read(f'show gpon onu state gpon-olt_{backup["pon"]}'),
+                              backup["pon"]).get(backup["onu_id"], {})
+    except Exception:
+        return {}
+
+
+def recover_veip(channel, backup, ports, record, *, reboot_allowed=True, sleep=None):
+    """Depois do 63865: envia só o que falta e, para o switchport-bind, reinicia a HGU uma vez.
+
+    Sequência que o administrador reproduziu na OLT: reboot, "yes" e o bind durante o reinício.
+    """
+    sleep = sleep or time.sleep
+    writer.require_writer(channel)
+    try:
+        before = observe(channel, backup, ports, tolerate=True)
+    except Exception:
+        raise Refused("Não foi possível conferir a situação atual na OLT.") from None
+    if before["situation"] not in ("original", "partial", "registered_empty"):
+        raise Refused("A HGU não está cadastrada neste ID como esperado. Nada foi enviado.")
+    baseline = before["neighbors"]
+    index = f"gpon-onu_{_index(backup)}"
+    interface = [x for x in backup["interface"] if x not in before["interface"]]
+    omci = [x for x in backup["omci"] if x not in before["omci"]]
+    binds = [x for x in omci if x.startswith("switchport-bind ")]
+    omci = [x for x in omci if x not in binds]
+    if binds and not reboot_allowed:
+        raise Refused("Limite de tentativas com reinício atingido. Verifique a HGU no local.")
+    sent = 1
+
+    def send(lines):
+        nonlocal sent
+        writer._send(channel, backup, lines, sent, record, check=lambda c, b: guard(c, b, "veip"))
+        sent += len(lines)
+
+    record("conferência para recuperar", "aprovada", f"faltam {len(interface) + len(omci) + len(binds)} linhas")
+    if interface or omci or binds:
+        row = _row(channel, backup)
+        if (row.get("state"), row.get("omcc")) != ("working", "enable"):
+            raise Refused("A HGU precisa estar working com OMCC enable. Nada foi enviado.")
+    if interface or omci:
+        send(["configure terminal",
+              *([f"interface {index}", *interface, "exit"] if interface else []),
+              *([f"pon-onu-mng {index}", *omci, "exit"] if omci else []), "end"])
+    if binds:
+        send(["configure terminal", f"pon-onu-mng {index}", "reboot", "end"])
+        record("recuperação VEIP", "reinício solicitado", "somente esta HGU")
+        for attempt in range(REBOOT_TRIES):
+            row = _row(channel, backup)
+            if row and (row.get("state"), row.get("omcc")) != ("working", "enable"):
+                break
+            if attempt + 1 == REBOOT_TRIES:
+                raise Aborted("A HGU não começou a reiniciar. O switchport-bind não foi enviado.", uncertain=False)
+            sleep(REBOOT_WAIT)
+        record("reinício", "em andamento", f'GPON {row.get("state")}')
+        send(["configure terminal", f"pon-onu-mng {index}", *binds, "exit", "end"])
+    result = _blank(baseline)
+    _synchronize(channel, dict(backup, gpon_state="working"), result, record, sleep)
+    _final_check(channel, backup, ports, baseline, record, sleep)
+    if (result["gpon_state"], result["omcc"]) != ("working", "enable"):
+        raise Aborted("Configuração aplicada, mas a HGU ainda não voltou a working com OMCC enable. "
+                      "Aguarde e use Recuperar VEIP para conferir.", uncertain=False)
+    return result
+
+
+def diagnose(reader, backup):
+    """Situação da HGU e o que ela declara sobre a VEIP. Só leituras; nada prova que há tráfego."""
+    pon, index = backup["pon"], f"gpon-onu_{_index(backup)}"
+    row = _row(reader, backup)
+    _, registered = _port(reader, pon)
+    mine = registered.get(backup["onu_id"], ("", ""))[1] == backup["serial"]
+    lines = []
+    if mine:
+        for command, head in ((f"show running-config interface {index}", f"interface {index}"),
+                              (f"show onu running config {index}", f"pon-onu-mng {index}")):
+            try:
+                lines += block(reader.read(command), head) or []
+            except (KeyError, DeviceError):
+                pass
+    found = dict(registered=mine, state=row.get("state", "unknown"), omcc=row.get("omcc", "unknown"),
+                 missing=[x for x in backup["interface"] + backup["omci"] if x not in lines])
+    for command, keys in ((f"show gpon onu detail-info {index}", dict(config_state="Config state",
+                                                                      online="Online Duration")),
+                          (f"show gpon remote-onu capability {index}", dict(veip_number="VEIP number",
+                                                                            eth_number="Ethernet UNI number")),
+                          (f"show gpon remote-onu equip {index}", dict(equipment="Equipment ID"))):
+        try:
+            raw = reader.read(command)
+        except (KeyError, DeviceError):
+            raw = ""
+        found.update({name: parsers.field(raw, key) for name, key in keys.items()})
+    return found

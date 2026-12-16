@@ -21,7 +21,8 @@ _ONU = _PORT.replace("olt", "onu") + r":[1-9][0-9]{0,2}"
 _READS = re.compile(
     rf"show (?:card|onu-type gpon|gpon profile (?:tcont|traffic)|gpon onu uncfg|ssh"
     rf"|gpon onu (?:baseinfo|state) {_PORT}|running-config(?: interface (?:{_PORT}|{_ONU}))?"
-    rf"|(?:onu running config|pon power attenuation) {_ONU}|pon power onu-rx {_PORT})"
+    rf"|(?:onu running config|pon power attenuation) {_ONU}|pon power onu-rx {_PORT}"
+    rf"|gpon onu detail-info {_ONU}|gpon remote-onu (?:capability|equip) {_ONU})"
 )
 _NO_PENDING = re.compile(r"%Code\s+62310-GPONSRV\s*:\s*No related information to show\.")
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")

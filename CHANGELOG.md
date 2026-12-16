@@ -117,3 +117,11 @@
 - Desautorizar exclui a ONU da OLT e do inventário, sem backup individual nem restauração; nunca fica pendente.
 - A lista de não autorizadas é atualizada em seguida e a ONU pode ser autorizada como nova.
 - Backups históricos e backup diário mantidos.
+
+## 1.3.0 • 16/12/2026 — HGU recusada com 63865-GPONRM
+
+- Autorização recusada no switchport-bind não oferece repetição: oferece diagnóstico e Recuperar VEIP.
+- Recuperar VEIP: confirmação (serial, senha, aceite do reinício), envia só o que falta, reinicia só a HGU
+  e manda o bind durante o reinício; no máximo 2 reinícios por operação; nunca desautoriza.
+- Confere configuração, GPON e OMCC; cadastra a ONU e a tira das não autorizadas. Navegação não é declarada.
+- A pergunta do reboot respondida é somente "Confirm to reboot? [yes/no]:".

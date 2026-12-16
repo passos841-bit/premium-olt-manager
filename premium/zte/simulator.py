@@ -100,6 +100,8 @@ class SimulatedChannel(SimulatedOLT):
         self.state = state
         self.discovery_delay = 0  # consultas sem pendência antes de a ONU reaparecer
         self.sync_delay = 0       # consultas de estado em syncMib depois do cadastro
+        self.bind_needs_reboot = False  # HGU que só aceita o bind durante um reinício
+        self.rebooting = 0              # consultas de estado até voltar a working
         self._hidden = self._syncing = 0
         self._mode = "ZXAN#"
         self._target = None
@@ -123,6 +125,10 @@ class SimulatedChannel(SimulatedOLT):
             self._hidden -= 1
             return NO_PENDING
         answer = self.responses[command]
+        if self.rebooting and command.startswith("show gpon onu state "):
+            self.rebooting -= 1
+            return re.sub(r"(?m)^(%s\s+\S+)\s+enable\s+operation\s+\S+" % re.escape(self._new),
+                          r"\1 disable operation OffLine", answer)
         if self._syncing and command.startswith("show gpon onu state "):
             self._syncing -= 1
             return re.sub(r"(?m)^(%s\s+\S+)\s+enable\s+operation\s+\S+" % re.escape(self._new),
@@ -144,7 +150,9 @@ class SimulatedChannel(SimulatedOLT):
             raise TimeoutError("Tempo simulado excedido.")
         if fault == "error":
             return "%Code 20203-SIMULADO : Invalid input detected.", self._mode
-        if self._syncing and command.startswith("switchport-bind "):
+        if command == "reboot":
+            self.rebooting = 2
+        if command.startswith("switchport-bind ") and (self._syncing or (self.bind_needs_reboot and (not self.rebooting or self.bind_needs_reboot == "always"))):
             return NP_ERROR, self._mode
         if fault != "silent":
             self._apply(command)

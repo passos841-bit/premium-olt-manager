@@ -476,6 +476,77 @@ class Wire(TestCase):
                     call()
 
 
+class VeipRecovery(Wire):
+    """Autorização nova recusada com 63865 no switchport-bind, como na copa.1."""
+
+    for _name in [n for n in vars(Wire) if n.startswith("test_")]:
+        locals()[_name] = None
+    del _name
+
+    def setUp(self):
+        super().setUp()
+        self.quickly()
+        for patcher in (mock.patch.object(replacer.recover_veip, "__kwdefaults__", dict(sleep=lambda s: None)),
+                        mock.patch("premium.replacement.PENDING_WAIT", 0)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def stopped(self, mode=True, **values):
+        self.set(veip=mode, **values)
+        done = self.authorize()
+        self.assertEqual(done["state"], "partial", done["result"])
+        self.assertIn("63865", done["result"]["message"])
+        return done, self.svc.replacement.get(done["recovery_op"])
+
+    def recover(self, op, **changes):
+        data = dict(op_id=op["op_id"], serial=op["serial"], commands_hash=op["commands_hash"],
+                    password=self.secret, accept_reboot=True)
+        return self.svc.replacement.recover_veip(ADMIN, dict(data, **changes), "lab")
+
+    def listed(self, serial):
+        return [o for o in self.svc.inventory.snapshot("amaro")["onus"] if o["serial"] == serial and o["present"]]
+
+    def test_reboot_recovery_sends_only_what_is_missing(self):
+        stopped, op = self.stopped()
+        self.assertTrue(op["authorization"] and op["np_error"])
+        sent = len(self.fake_state()["received"])
+        with self.assertRaisesRegex(Conflict, "Recuperar VEIP"):
+            self.replace(op)  # repetir o mesmo comando não é oferecido
+        with self.assertRaisesRegex(Conflict, "reiniciada"):
+            self.recover(op, accept_reboot=False)
+        self.assertEqual(len(self.fake_state()["received"]), sent)
+        done = self.recover(op)
+        self.assertEqual(done["state"], "completed", done["result"])
+        index = "pon-onu-mng gpon-onu_1/8/1:1"
+        self.assertEqual(self.fake_state()["received"][sent:], [
+            "configure terminal", index, "reboot", "end",
+            "configure terminal", index, "switchport-bind switch_0/1 veip 1", "exit", "end"])
+        self.assertEqual(self.fake_state()["reboot_answers"], ["yes"])
+        self.assertIn("NÃO confirmados", done["result"]["message"])
+        self.assertTrue(self.listed(op["serial"]))
+        self.assertNotIn(op["serial"], [p["serial"] for p in self.svc.inventory.snapshot("amaro")["pending"]])
+        self.assertEqual(self.svc.provisioning.get(stopped["op_id"])["state"], "authorized")
+
+    def test_refusal_during_the_reboot_is_limited(self):
+        _, op = self.stopped("always")
+        for attempt in (1, 2):
+            done = self.recover(self.svc.replacement.get(op["op_id"]))
+            self.assertEqual((done["state"], done["veip_attempts"]), ("partial", attempt), done["result"])
+            self.set(rebooting=0)  # a HGU terminou de reiniciar
+        sent = len(self.fake_state()["received"])
+        done = self.recover(done)
+        self.assertIn("Limite", done["result"]["message"])
+        self.assertEqual(len(self.fake_state()["received"]), sent)
+        self.assertFalse(self.listed(op["serial"]))
+
+    def test_an_unknown_reboot_question_is_not_answered(self):
+        _, op = self.stopped(reboot_question="Confirm to erase? [yes/no]:")
+        done = self.recover(op)
+        self.assertIn(done["state"], ("partial", "uncertain"))
+        self.assertNotIn("yes", self.fake_state()["reboot_answers"])
+        self.assertNotEqual(self.fake_state()["received"][-1], "switchport-bind switch_0/1 veip 1")
+
+
 # Transcrição feita pelo administrador na C300 AMARO em 16/12/2026, sem alterações.
 TRANSCRIPT = """ZXAN#configure terminal
 %Info 20272: Enter configuration commands, one per line. End with CTRL/Z.

@@ -18,6 +18,10 @@ def main():
     olt.discovery_delay, olt.sync_delay = saved.get("delays", (0, 0))
     olt._hidden, olt._syncing, olt._new = saved.get("pending", (0, 0, ""))
     logout, closings = saved.get("logout", "unsaved"), saved.get("closings", [])
+    olt.bind_needs_reboot, olt.rebooting = saved.get("veip", False), saved.get("rebooting", 0)
+    olt._new = saved.get("pending", (0, 0, ""))[2]
+    asked = saved.get("reboot_question", "Confirm to reboot? [yes/no]:")
+    answers = saved.get("reboot_answers", [])
     changed = saved.get("changed", False)
     # Falhas pelo número do comando de configuração, contado entre sessões.
     faults = {int(k): v for k, v in saved["faults"].items()}
@@ -26,7 +30,8 @@ def main():
     def store():
         path.write_text(json.dumps(dict(
             responses=olt.responses, defaults=olt.defaults, faults=faults, received=received, logout=logout,
-            closings=closings, changed=changed, delays=(olt.discovery_delay, olt.sync_delay),
+            closings=closings, changed=changed, veip=olt.bind_needs_reboot, rebooting=olt.rebooting,
+            reboot_question=asked, reboot_answers=answers, delays=(olt.discovery_delay, olt.sync_delay),
             pending=(olt._hidden, olt._syncing, getattr(olt, "_new", "")))))
 
     input("test@192.0.2.1's password: ")
@@ -53,6 +58,10 @@ def main():
             print(olt._mode, end="", flush=True)
             continue
         received.append(command)
+        if command == "reboot":
+            print(asked, end="", flush=True)
+            answers.append(sys.stdin.readline().rstrip("\r\n"))
+            print(answers[-1])
         changed = changed or command != "configure terminal"
         fault = faults.get(len(received))
         olt.faults = {len(olt.sent) + 1: fault} if fault else {}

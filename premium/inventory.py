@@ -416,6 +416,17 @@ class Inventory:
             tx.execute("UPDATE provision_ops SET state='resolved',updated_at=? WHERE olt_id=? AND serial=? "
                        "AND state='authorized'", now_iso(), olt_id, serial)
 
+    def register(self, olt_id, sample):
+        """Uma HGU recém-confirmada entra na lista de autorizadas sem esperar a coleta."""
+        with self.db.transaction(write=True) as tx:
+            tx.lock("inventory")
+            tx.execute("UPDATE onus SET seen=0 WHERE olt_id=? AND pon=? AND onu_id=? AND serial<>?",
+                       olt_id, sample["pon"], sample["onu_id"], sample["serial"])
+            tx.execute("INSERT INTO onus(olt_id,serial,pon,onu_id,seen,sample) VALUES(?,?,?,?,1,?) "
+                       "ON CONFLICT(olt_id,serial) DO UPDATE SET pon=excluded.pon,onu_id=excluded.onu_id,"
+                       "seen=1,sample=excluded.sample", olt_id, sample["serial"], sample["pon"], sample["onu_id"],
+                       _encode(dict(sample, updated_at=now_iso(), config_at=now_iso())))
+
     def update_pending(self, olt_id, pending):
         """Resultado da busca avulsa: troca só as pendências, sem tocar em estados nem no rodízio."""
         with self.db.transaction(write=True) as tx:

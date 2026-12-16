@@ -6,8 +6,8 @@ O executor de leitura (driver.py) não muda. Este módulo acrescenta `send` numa
 com a mesma chave de host fixada e a mesma exclusão por equipamento, e só aceita os comandos da
 prévia aprovada. Nunca repete um envio nem reconecta no meio de um bloco de configuração.
 
-A pergunta de confirmação do `reboot` ainda não foi observada na C300 AMARO: só é respondida se
-citar reboot e terminar em [yes/no]; qualquer outra coisa interrompe e fica registrada.
+A pergunta do `reboot` observada pelo administrador na C300 AMARO é a única respondida:
+"Confirm to reboot? [yes/no]:". Qualquer outra coisa interrompe e fica registrada.
 """
 import re
 import time
@@ -22,7 +22,7 @@ from . import driver, writer
 # Linhas aceitas dentro do contexto da própria ONU.
 _SERVICE = re.compile(r"(name|description|tcont|gemport|service-port|service|switchport-bind|flow|"
                       r"vlan-filter-mode|vlan-filter|dhcp-ip|security-mgmt) .+|wifi disable")
-_REBOOT_ASK = re.compile(r"(?i)(?:reboot[ \t]*\n)?[^\n]{0,80}\breboot\b[^\n]{0,80}\[yes/no\]\s*[:?]?")
+_REBOOT_ASK = re.compile(r"(?:reboot[ \t]*\n)?Confirm to reboot\? \[yes/no\]:")
 
 # Só delimita o fim de uma resposta. Aceitar é outra coisa: o prompt tem de ser exatamente o esperado
 # para o comando e para a ONU liberada.
@@ -188,7 +188,10 @@ class ControlledChannel(driver._Session):
             text = driver._ERASE.sub("", driver._ANSI.sub("", buffer)).replace("\r", "")
             found = _PROMPT.search(text)
             if found:
-                return _strip_echo(text[:found.start()].strip(), command), found[0].strip()
+                output = text[:found.start()].strip()
+                if asked:
+                    output = output.removeprefix("yes").strip()  # eco da própria resposta
+                return _strip_echo(output, command), found[0].strip()
             if command == "reboot" and not asked and _REBOOT_ASK.fullmatch(text.strip()):
                 asked = True
                 self._term.sendline("yes")
