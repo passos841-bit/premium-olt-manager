@@ -215,3 +215,15 @@ READ_ONLY=true. Único comando novo enviado à OLT: `show gpon onu uncfg` (leitu
 **Testes locais.** 157 Python (32 de PostgreSQL ignorados; os 73 de PostgreSQL da Fase 17 não foram repetidos porque o banco não mudou), 13 frontend, browser.cjs.
 
 **Retomada.** Quando houver ONU pendente, o administrador clica "Buscar agora" e a sessão seguinte compara serial, slot e porta. `cd /root/premium-olt-manager && docker compose ps && python3 -m unittest discover -v`
+
+## Fase 19 • Preparação (aguardando aprovação) • 16/12/2026
+
+Nenhuma ONU desautorizada ou alterada. READ_ONLY=true. Uma sessão de leitura na AMARO (34 comandos `show`, 43 s) para o backup.
+
+**Candidatas (HGU-MITRA/ASKY, veip-v1, VLAN 10, 1G/1G, working).** MSTC0000A001 1/8/16:7; TLCM0000A008 1/8/1:27; MSTC0000A004 1/8/16:5; TLCM0000A006 1/8/1:17; TLCM0000A007 1/8/2:37. Sugerida primeiro: MSTC0000A001, se o administrador confirmar que pode ficar fora do ar. Nenhuma ONU de teste identificada.
+
+**Backup.** backups/fase19/ (0700, arquivos 0600, fora do git): leitura bruta, um roteiro por ONU e SHA256SUMS. Configuração na OLT igual ao veip-v1, sem linhas extras nem referências externas.
+
+**Não garantido.** Ajustes internos da ONU (PPPoE, Wi-Fi), registros do SmartOLT, aceitação dos comandos pela C300 (nunca executados).
+
+**Pendente do administrador.** Escolher ONU e janela; confirmar acesso local, PPPoE e Wi-Fi anotados, situação no SmartOLT, backup da configuração da OLT; decidir quem executa (o painel não tem escrita nem desautorização).
