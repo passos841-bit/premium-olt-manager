@@ -78,8 +78,9 @@ def preflight(reader, plan, ports):
         raise Refused("Não foi possível conferir a situação atual na OLT.") from None
 
 
-# Aviso que a CLI ZTE costuma imprimir ao entrar em configuração. Ainda não observado nesta OLT.
-_BANNER = re.compile(r"Enter configuration commands, one per line\.\s+End with CNTL/Z\.?")
+# Resposta da C300 AMARO ao primeiro `configure terminal`, observada em 16/12/2026 (operação
+# b2e7ad55…). Só este texto, com este código, e só para este comando.
+_BANNER = re.compile(r"%Info 20272: Enter configuration commands, one per line\.\s+End with CTRL/Z\.")
 
 
 def _accepted(command, output):

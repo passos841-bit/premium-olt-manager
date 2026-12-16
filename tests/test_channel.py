@@ -16,7 +16,7 @@ from premium import fingerprint, settings, writegate
 from premium.db import Conflict
 from premium.provisioning import Blocked
 from premium.service import Service
-from premium.zte import channel, replacer, writer
+from premium.zte import channel, replacer, simulator, writer
 
 from tests.helpers import account, laboratory, maintenance_lab, plan
 from tests.test_zte_driver import _fake_keys
@@ -385,24 +385,40 @@ class Wire(TestCase):
         self.assertEqual([r for r in rows if writegate.permitted(*r)], [])
         self.assertTrue(writegate.permitted(*LAB))
 
-    def test_only_the_known_banner_is_accepted_and_only_on_configure_terminal(self):
-        banner = "Enter configuration commands, one per line.  End with CNTL/Z."
-        self.assertTrue(writer._accepted("configure terminal", banner))
-        for command, output in (("no onu 7", banner), ("configure terminal", banner + "\n%Code 1: x"),
-                                ("configure terminal", "Are you sure? [yes/no]")):
+    # Exatamente como ficou na auditoria de produção (operação b2e7ad55…, comando 1).
+    OBSERVED = "%Info 20272: Enter configuration commands, one per line. End with CTRL/Z."
+
+    def test_observed_answer_is_accepted_only_for_configure_terminal(self):
+        self.assertTrue(writer._accepted("configure terminal", self.OBSERVED))
+        self.assertTrue(writer._accepted("configure terminal", simulator.CONFIG_BANNER))
+        for command, output in (
+                ("no onu 7", self.OBSERVED), ("interface gpon-olt_1/8/2", self.OBSERVED),
+                ("configure terminal", self.OBSERVED.replace("20272", "20273")),
+                ("configure terminal", self.OBSERVED.replace("%Info", "%Error")),
+                ("configure terminal", self.OBSERVED.removeprefix("%Info 20272: ")),
+                ("configure terminal", self.OBSERVED + "\n%Code 1: x"),
+                ("configure terminal", "%Info 1: Configuration is locked by another user."),
+                ("configure terminal", "Are you sure? [yes/no]")):
             self.assertFalse(writer._accepted(command, output), output)
 
-    def test_full_reprovisioning_when_the_olt_prints_the_banner(self):
+    def test_real_answer_bytes_over_the_terminal(self):
+        """Eco, CR LF e prompt como num terminal: o canal entrega só a mensagem e o prompt."""
+        grant = channel.Grant("amaro", TARGET, "1/8/2", 7, frozenset({"configure terminal", "end"}))
+        device, login, enable = self.svc.scheduler.load(None)
+        with channel.open_channel(device, login, enable, grant) as line:
+            self.assertEqual(line.send("configure terminal"), (simulator.CONFIG_BANNER, "ZXAN(config)#"))
+            self.assertEqual(line.send("end"), ("", "ZXAN#"))
+
+    def test_locked_configuration_still_stops_before_any_change(self):
         send = channel.ControlledChannel.send
 
-        def talkative(line, command):
+        def locked(line, command):
             output, prompt = send(line, command)
-            if command == "configure terminal":
-                output = "Enter configuration commands, one per line.  End with CNTL/Z."
-            return output, prompt
+            return ("%Info 1: Configuration is locked." if command == "configure terminal" else output), prompt
 
-        with mock.patch.object(channel.ControlledChannel, "send", talkative):
-            self.assertEqual(self.replace()["state"], "completed")
+        with mock.patch.object(channel.ControlledChannel, "send", locked):
+            done = self.replace()
+        self.assertEqual((done["state"], self.fake_state()["received"]), ("failed", ["configure terminal"]))
 
     def test_unexpected_answer_is_kept_for_diagnosis(self):
         self.set(faults={8: "error"})

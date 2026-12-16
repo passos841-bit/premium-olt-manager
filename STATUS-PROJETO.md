@@ -345,3 +345,15 @@ READ_ONLY=true. Escrita não ativada; nenhuma desautorização. Aguarda confirma
 **Verificado.** 223 testes Python (47 PostgreSQL ignorados; a mudança não toca o banco). Publicado e healthy. Backup do banco 20261216T173926. copa.1: 9 linhas, veip-v1, working, Rx -17,47 dBm; 24 comandos iguais ao roteiro; restauração igual ao manual. Configuração igual à referência da Fase 22 (alvo e restante; 279 cadastros). Estados ao vivo: 230 working, 30 DyingGasp, 19 LOS (anteriores ao teste). Porta 1/8/16: ID 2 DyingGasp; 4 a 7 working. Sem ONU pendente, operação aberta, liberação ou variável de escrita. Evidências em backups/fase24/.
 
 **Só o administrador verifica.** Acesso manual à OLT, cópia da configuração do dia, roteiro fora do servidor, SmartOLT, ReceitaNet, ONU acessível, ninguém operando.
+
+## Primeiro teste real e correção • 16/12/2026
+
+**Teste (operação b2e7ad55e0614c7c91db4f4190b61884, 18:02 a 18:09 UTC).** Executado pelo administrador. Backup, confirmação, liberação, impressão digital (279) e conferência prévia passaram. No comando 1 (`configure terminal`) a C300 respondeu prompt `ZXAN(config)#` e `%Info 20272: Enter configuration commands, one per line. End with CTRL/Z.`. O fluxo interrompeu. Estado `failed`. Somente esse comando foi enviado; a ONU não foi desautorizada.
+
+**Causa.** O aviso aceito na Fase 24 foi escrito de memória (`CNTL/Z`, sem `%Info 20272:`) e não correspondia ao real. Erro de implementação, não da OLT. Prompt, modo privilegiado, remoção do eco, CR/LF e leitura SSH funcionaram.
+
+**Depois do teste (leitura 18:12 UTC).** copa.1 working, -17,50 dBm, registro, interface e OMCI iguais ao backup. Contra a impressão digital da própria operação: 278 preservadas, nada alterado. Estados: 230 working, 30 DyingGasp, 19 LOS; sem pendentes. Evidências em backups/fase25/.
+
+**Correção.** Aceito exatamente o texto observado, só em `configure terminal`. Simulador e CLI de mentira respondem como a C300; com o padrão antigo a suíte reproduz a falha. 224 testes Python (47 PostgreSQL ignorados; PostgreSQL não repetido, a mudança não toca o banco). Publicado em READ_ONLY=true. Nenhuma nova execução.
+
+**Risco restante.** Respostas dos comandos 2 a 24 nunca foram observadas. Uma mensagem inesperada depois de `no onu` deixaria a copa.1 removida, e a retomada passaria pelos mesmos comandos. Recomendado antes de repetir: percurso manual sem alteração (ROTEIRO-TESTE-COPA1.md) e acesso manual pronto.

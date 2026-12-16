@@ -80,3 +80,7 @@
 ## 0.7.0 • 16/12/2026
 
 - Habilitação controlada de escrita, preparada e desativada: alvo único no código, janela com prazo, somente no serviço panel; `premium write-status`.
+
+## 0.7.1 • 16/12/2026
+
+- Corrigido: reconhecida a resposta real da C300 a `configure terminal` (`%Info 20272 … CTRL/Z.`).

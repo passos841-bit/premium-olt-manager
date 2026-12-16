@@ -199,4 +199,4 @@ Módulo `premium/zte/channel.py`. O executor de leitura (`driver.py`) não mudou
 **Testado somente em simulação:** memória e uma CLI de mentira em terminal local (`tests/test_channel.py`).
 
 ### Ainda desconhecido na C300 real
-Prompts e mensagens do modo de configuração; resposta do `no onu`; padrões de uma ONU nova; leitura OMCI de ONU sem serviço; tempo para a ONU voltar; confirmação interativa em algum comando (o canal pararia por falta de prompt); comportamento do SmartOLT; `write` (não é enviado).
+Prompts e mensagens do modo de configuração além de `configure terminal` (observado em 16/12); resposta do `no onu`; padrões de uma ONU nova; leitura OMCI de ONU sem serviço; tempo para a ONU voltar; confirmação interativa em algum comando (o canal pararia por falta de prompt); comportamento do SmartOLT; `write` (não é enviado).

@@ -119,3 +119,7 @@ Entrega só ONU Rx. TX da ONU, Rx da OLT e atenuações continuam vindo de `show
 | Rx em lote por porta | ≈0,25 s por ONU |
 
 Ciclo de estado (estrutura e estados): 43 comandos, ≈27 s. Ciclo óptico (estado, Rx em lote e 15 ONUs de detalhe): 97 comandos, ≈117 s. Importação única dos 249 detalhes restantes: 2 sessões, ≈310 s cada.
+
+## Observado na C300 AMARO (16/12/2026)
+
+`configure terminal` em `ZXAN#` responde `%Info 20272: Enter configuration commands, one per line. End with CTRL/Z.` e passa ao prompt `ZXAN(config)#`.

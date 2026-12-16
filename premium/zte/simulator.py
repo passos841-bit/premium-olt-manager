@@ -7,6 +7,9 @@ import re
 from .collector import _read_inventory
 from .driver import allow
 
+# Texto observado na C300 ao entrar em configuração.
+CONFIG_BANNER = "%Info 20272: Enter configuration commands, one per line.  End with CTRL/Z."
+
 
 class SimulatedOLT:
     def __init__(self):
@@ -133,7 +136,8 @@ class SimulatedChannel(SimulatedOLT):
             self._mode = "ZXAN(gpon-onu-mng)#"
         elif command == "end":
             self._mode = "ZXAN#"
-        return "", "ZXAN(inesperado)#" if fault == "prompt" else self._mode
+        output = CONFIG_BANNER if command == "configure terminal" else ""
+        return output, "ZXAN(inesperado)#" if fault == "prompt" else self._mode
 
     def _apply(self, command):
         words = command.split()

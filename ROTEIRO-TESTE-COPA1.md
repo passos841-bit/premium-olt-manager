@@ -1,6 +1,6 @@
 # Roteiro do primeiro teste real • copa.1
 
-**Situação: preparado, NÃO autorizado.** Nada deste roteiro foi executado.
+**Situação:** primeira tentativa em 16/12/2026 recusada no comando 1, sem alteração. Nova execução NÃO autorizada.
 
 **Informado pelo administrador em 16/12/2026:** a copa.1 foi reservada para os testes reais; a conexão dela pode ser interrompida. Isso escolhe o alvo, mas não autoriza executar.
 
@@ -27,6 +27,20 @@ O teste desautoriza, redescobre e reautoriza a mesma ONU. As outras 278 têm de 
 8. Ninguém executa `write` na OLT enquanto a ONU estiver removida (o painel não envia).
 9. Sem alarmes na porta 1/8/16 e nenhuma ONU pendente em `show gpon onu uncfg`.
 10. Comandos de ativação e desativação (abaixo) à mão.
+
+## Antes de repetir: observar as respostas sem alterar nada
+A primeira tentativa (16/12, 15:09 de Brasília) parou no comando 1 sem alterar a ONU. Só a resposta desse comando é conhecida. No terminal da OLT, digitar exatamente, nesta ordem, e copiar o que aparecer (não contém senhas):
+```
+configure terminal
+interface gpon-olt_1/8/16
+exit
+interface gpon-onu_1/8/16:7
+exit
+pon-onu-mng gpon-onu_1/8/16:7
+exit
+end
+```
+São somente entradas e saídas de contexto. Não digitar nenhuma outra linha dentro deles. Isso não revela as respostas de `no onu`, do cadastro nem das linhas de serviço.
 
 ## Ativar e desativar a escrita
 Preparado na Fase 23 e **nunca ativado em produção**. Somente o `panel` recebe a escrita; o alvo está fixo no código. Nada é gravado em arquivo: basta subir sem as variáveis para voltar a somente leitura.
