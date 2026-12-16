@@ -73,3 +73,7 @@ Passa a existir código capaz de configurar a OLT. Ele está no contêiner, fech
 Substitui a descrição de trava das fases 21 e 22. Alvo fixo em `premium/writegate.py`; ambiente só confirma e define prazo (até 4 h). Camadas independentes: subida do painel, criação da liberação, início da execução, abertura do canal, cada envio (alvo e prazo) e contexto de cada comando (porta e ONU). Somente o serviço `panel` pode receber `READ_ONLY=false` no compose; backup, prepare e mcp são fixos em `true`.
 
 **Limites.** Root no servidor pode alterar código e ambiente. As travas garantem o que o painel envia, não o que a OLT faz. Terminal e SmartOLT continuam fora do controle do painel.
+
+## Acesso externo (16/12/2026)
+
+`https://olt.quicks.cc` chega pelo Nginx da VPS, que só aceita endereços da Cloudflare; a porta 8443 continua só em 127.0.0.1. Hosts em `premium/web.py`, sem curinga. Sessão, CSRF, origem e cookie `__Host-` inalterados. O limite de tentativas usa `CF-Connecting-IP` somente para o Host público: se o Nginx deixar de restringir à Cloudflare, esse cabeçalho passa a ser falsificável. Exposto à internet, o limite por conta (5 erros em 15 min) permite a um estranho que saiba o nome de usuário bloquear essa conta temporariamente, inclusive no túnel local. Proteção adicional recomendada: Cloudflare Access ou restrição por IP.

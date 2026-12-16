@@ -138,3 +138,8 @@
 - Óptica: potência fora da faixa física (Rx -40 a -3 dBm, Tx -10 a +10 dBm) é descartada, não registrada.
 - Renomear e reiniciar leem só o necessário (2 leituras na prévia), sem backup.
 - Aviso antigo do reinício removido; "Configuração lida em" formatada.
+
+## 1.6.0 • 16/12/2026 — acesso pelo domínio
+
+- Host https://olt.quicks.cc aceito, além de localhost e 127.0.0.1 (sem curinga).
+- Limite de tentativas pelo domínio usa o IP informado pela Cloudflare (CF-Connecting-IP).

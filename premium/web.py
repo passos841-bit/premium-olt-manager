@@ -1,5 +1,6 @@
 """Production FastAPI transport. Run a single worker on the private listener."""
 import hashlib
+import ipaddress
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -11,6 +12,22 @@ from . import settings
 from .api import Api, COOKIE, MAX_BODY, ROUTES
 from .db import Database, DatabaseError
 from .service import Service
+
+
+PUBLIC_HOST = "olt.quicks.cc"  # publicado pelo Nginx da VPS, que só aceita a Cloudflare
+HOSTS = ["localhost", "127.0.0.1", PUBLIC_HOST]  # sem curinga; os dois primeiros são o túnel do PuTTY
+
+
+def peer(request):
+    """Endereço usado no limite de tentativas. Pelo domínio, o visitante informado pela Cloudflare:
+    sem isso todos teriam o endereço do Nginx e um estranho esgotaria o limite de todo mundo."""
+    direct = request.client.host if request.client else "local"
+    if request.headers.get("host", "").split(":")[0].lower() != PUBLIC_HOST:
+        return direct
+    try:
+        return str(ipaddress.ip_address(request.headers.get("cf-connecting-ip", "")))
+    except ValueError:
+        return direct
 
 
 def application(service):
@@ -26,7 +43,7 @@ def application(service):
 
     app = FastAPI(title="PREMIUM OLT MANAGER", version="0.1.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
     api = Api(service)
     # Muda quando o frontend é publicado: abas abertas descobrem que ficaram para trás.
     build = hashlib.sha256(b"".join(p.read_bytes() for p in sorted((settings.ROOT / "frontend").glob("*.*")))
@@ -63,7 +80,7 @@ def application(service):
                 return JSONResponse({"detail": "Corpo muito grande."}, status_code=413)
             body.extend(chunk)
         result = await run_in_threadpool(api.handle, request.method, request.url.path.removeprefix("/api/"),
-                                         request.headers, request.client.host if request.client else "local",
+                                         request.headers, peer(request),
                                          dict(request.query_params), body)
         response = JSONResponse(result.data, status_code=result.status)
         if result.cookie is not None:
