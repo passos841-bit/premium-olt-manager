@@ -290,6 +290,7 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=time.sl
         _expect(channel, backup, ports, baseline, "registered_empty", record, "conferência do cadastro")
         situation = "registered_empty"
     if situation in ("registered_empty", "partial"):
+        _wait_omci(channel, backup, record, sleep)
         lines = plan["service"] if situation == "registered_empty" else _missing(backup, before)
         _phase(channel, backup, "service", lines, record, offset)
     result = dict(situation="original", gpon_state="unknown", omcc="unknown", onu_rx=None, olt_rx=None,
@@ -297,6 +298,30 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=time.sl
     _synchronize(channel, backup, result, record, sleep)
     _final_check(channel, backup, ports, baseline, record, sleep)
     return result
+
+
+def _wait_omci(channel, backup, record, sleep):
+    """Antes das linhas de serviço a ONU tem de estar working e com a OMCC ativa. Só leituras.
+
+    Logo após o cadastro ela ainda está em syncMib, e o `switchport-bind` enviado nesse intervalo foi
+    recusado pela C300 (%Code 63865, operação d26ec6a3…).
+    """
+    if backup["gpon_state"] != "working":
+        return  # a ONU já não operava: não há sincronização a esperar
+    for attempt in range(ONLINE_TRIES):
+        try:
+            row = parsers.states(channel.read(f'show gpon onu state gpon-olt_{backup["pon"]}'),
+                                 backup["pon"]).get(backup["onu_id"], {})
+        except Exception:
+            row = {}
+        if row.get("state") == "working" and row.get("omcc") == "enable":
+            record("sincronização OMCI", "concluída", "working, OMCC enable")
+            return
+        if attempt + 1 < ONLINE_TRIES:
+            sleep(ONLINE_WAIT)
+    record("sincronização OMCI", "não concluída", "")
+    raise Aborted("A ONU não sincronizou. As linhas de serviço não foram enviadas; retome quando estiver working.",
+                  uncertain=False)
 
 
 def _synchronize(channel, backup, result, record, sleep):

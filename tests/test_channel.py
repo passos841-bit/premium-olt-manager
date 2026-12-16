@@ -455,6 +455,9 @@ class Wire(TestCase):
                          ("working", "enable"))
         self.assertIsNotNone(done["result"]["verification"]["onu_rx"])
         self.assertEqual(len(waits), 3 + 4)  # esperou a pendência e a sincronização, sem falhar
+        steps = [(e["step"], e["outcome"]) for e in done["events"]]
+        self.assertLess(steps.index(("conferência do cadastro", "confirmada")),
+                        steps.index(("sincronização OMCI", "concluída")))
         state = self.fake_state()
         self.assertEqual(state["closings"], ["yes"])
         self.assertNotIn("write", state["received"])
@@ -462,6 +465,35 @@ class Wire(TestCase):
         closing = [e["outcome"] for e in done["events"] if e["step"] == "sessão SSH"]
         self.assertEqual(closing, ["encerrada sem salvar (confirmação da OLT respondida com yes)"])
         self.assertEqual(done["result"]["preservation"]["others"], [])
+
+    def test_bind_during_sync_reproduces_the_real_error_and_recovery_sends_only_it(self):
+        """Operação d26ec6a3…: sem a espera, o comando 22 recebia o erro da C300."""
+        self.quickly()
+        self.set(delays=[0, 4])
+        with mock.patch.object(replacer, "_wait_omci", lambda *a: None):
+            done = self.replace()
+        self.assertEqual(done["state"], "partial", done["result"])
+        detail = next(e["detail"] for e in done["events"] if e["outcome"] == "resposta inesperada")
+        self.assertIn("63865", detail)
+        self.assertIn("comando 22", [e["step"] for e in done["events"] if e["outcome"] == "resposta inesperada"])
+        sent = len(self.fake_state()["received"])
+        data = self.fake_state()
+        data["pending"][1] = 0  # quando o administrador retoma, a ONU já sincronizou
+        self.save(data)
+        restored = self.replace(self.confirm(self.svc.replacement.get(done["op_id"])))
+        self.assertEqual(restored["state"], "completed", restored["result"])
+        self.assertEqual(self.fake_state()["received"][sent:], [
+            "configure terminal", "pon-onu-mng gpon-onu_1/8/2:7", "switchport-bind switch_0/1 veip 1",
+            "exit", "end"])
+        self.assertEqual(restored["result"]["preservation"]["others"], [])
+
+    def test_service_lines_are_not_sent_while_the_onu_does_not_sync(self):
+        self.quickly()
+        self.set(delays=[0, 1000])
+        done = self.replace()
+        self.assertEqual(done["state"], "partial", done["result"])
+        self.assertFalse(any(c.startswith("interface gpon-onu_") for c in self.fake_state()["received"]))
+        self.assertIn("não sincronizou", done["result"]["message"])
 
     def test_any_other_logout_question_is_never_answered(self):
         unsaved = simulator.UNSAVED

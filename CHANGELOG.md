@@ -92,3 +92,7 @@
 ## 0.8.0 • 16/12/2026
 
 - Respostas reais do teste manual na C300: `.[Successful]` nos comandos de cadastro; espera da sincronização OMCI; encerramento da sessão sem salvar; simulador fiel.
+
+## 0.8.1 • 16/12/2026
+
+- Reprovisionamento espera a sincronização OMCI antes das linhas de serviço (erro real `%Code 63865` no switchport-bind).

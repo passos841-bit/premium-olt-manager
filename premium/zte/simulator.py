@@ -12,6 +12,7 @@ CONFIG_BANNER = "%Info 20272: Enter configuration commands, one per line.  End w
 SUCCESS = ".[Successful]"                     # `no onu` e cadastro
 NO_PENDING = "%Code 62310-GPONSRV : No related information to show."
 PENDING_HEADER = "OnuIndex                 Sn                  State"
+NP_ERROR = "%Code 63865-GPONRM : Execute error in NP."  # bind com a ONU ainda em syncMib
 UNSAVED = "The configuration is changed,confirm to logout without saving? [yes/no]:"
 
 
@@ -143,6 +144,8 @@ class SimulatedChannel(SimulatedOLT):
             raise TimeoutError("Tempo simulado excedido.")
         if fault == "error":
             return "%Code 20203-SIMULADO : Invalid input detected.", self._mode
+        if self._syncing and command.startswith("switchport-bind "):
+            return NP_ERROR, self._mode
         if fault != "silent":
             self._apply(command)
         if command == "configure terminal" or command == "exit":

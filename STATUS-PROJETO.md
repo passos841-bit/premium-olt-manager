@@ -383,3 +383,17 @@ READ_ONLY=true. Escrita não ativada; nenhuma desautorização. Aguarda confirma
 **Atenção.** A configuração global da OLT tem alterações não salvas; não executar write.
 
 **Próximo.** Administrador ativa a escrita e executa pelo painel (ROTEIRO-TESTE-COPA1.md).
+
+## Teste pelo painel: parada no comando 22 • 16/12/2026
+
+**Operação d26ec6a359834479adf9731af547d2f3 (19:28 UTC).** Desautorização, descoberta, cadastro e comandos 1 a 21 confirmados. Comando 22 (`switchport-bind switch_0/1 veip 1`): `%Code 63865-GPONRM : Execute error in NP.` Sessão fechada, estado `partial`.
+
+**Leitura 19:30 UTC.** copa.1 working, OMCC enable, Rx -17,448 dBm, cadastrada no ID 7; interface completa; OMCI com `service internet`, **falta só o switchport-bind**. 278 preservadas. backups/fase28/.
+
+**Causa (hipótese, não provada).** As linhas de serviço foram enviadas 13 s após o cadastro, antes da sincronização OMCI. No teste manual não houve erro. A linha não estava aplicada.
+
+**Correção.** Antes das linhas de serviço o fluxo espera working com OMCC enable (até 5 min); sem isso não envia e fica `partial`. O erro continua interrompendo. 244 testes Python (47 PostgreSQL ignorados; sem mudança de banco).
+
+**Implantação.** Imagem construída, painel NÃO reiniciado porque a operação estava aberta. Entra em vigor na próxima recriação do panel (o comando de desativar a escrita já faz isso).
+
+**Recuperação.** Pelo painel (confirmar retomada, liberar, executar): envia 5 comandos, sem desautorizar. Manual: configure terminal; pon-onu-mng gpon-onu_1/8/16:7; switchport-bind switch_0/1 veip 1; exit; end. Sem write.
