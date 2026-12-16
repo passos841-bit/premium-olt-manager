@@ -50,3 +50,7 @@ No painel, coleta, busca e confirmação se excluem (a segunda é recusada com "
 ## Reprovisionamento individual (Fase 20)
 
 Admin apenas. Lista fechada de comandos por etapa; `no onu` só com o ID aprovado e só na primeira etapa. Liberação temporária criada no servidor, presa a serial, porta, ID e hash dos comandos, consumida no início da execução. O backup fica no banco do painel (entra nos backups) e só contém linhas de template, portanto sem senhas de PPPoE ou Wi-Fi: uma ONU com essas linhas é recusada. READ_ONLY=true não é alterado por nada deste fluxo.
+
+## Canal de escrita (Fase 21)
+
+Passa a existir código capaz de configurar a OLT. Ele está no contêiner, fechado por `READ_ONLY=true`: `enabled()` só aceita o valor `false`, e a aplicação não inicia com ele. Quem tiver acesso root ao servidor e alterar o código ou o ambiente pode abri-lo; a proteção contra isso é o próprio controle de acesso ao servidor. A instrução do CLAUDE.md sobre o executor continua valendo para `driver.py`; revisar o texto é decisão do administrador.

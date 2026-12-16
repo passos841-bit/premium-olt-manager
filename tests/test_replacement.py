@@ -128,7 +128,7 @@ class Cases:
         with self.assertRaisesRegex(Conflict, "Serial"):
             self.flow.release(op["op_id"], "TEST00000008")
         self.flow.release(op["op_id"], TARGET)
-        with mock.patch("premium.replacement.time.time", return_value=time.time() + 601):
+        with mock.patch("premium.release.time.time", return_value=time.time() + 601):
             with self.assertRaises(Conflict):
                 self.flow.execute(ADMIN, op["op_id"])
         self.assertEqual(self.channel.sent, [])

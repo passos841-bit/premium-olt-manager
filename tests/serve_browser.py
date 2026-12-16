@@ -25,7 +25,7 @@ def main():
 
         def releases():  # faz o papel do comando `python -m premium release` no servidor
             for line in sys.stdin:
-                svc.replacement.release(*line.split())
+                svc.release(*line.split())
                 print("released", flush=True)
 
         threading.Thread(target=releases, daemon=True).start()

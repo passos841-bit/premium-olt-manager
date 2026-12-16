@@ -20,14 +20,14 @@ Origem HTTPS do painel. O contrato dos objetos está em [contract.md](contract.m
 | GET /api/operations, /api/operation | operator | nenhuma ou op_id | autorizações e detalhe com comandos e auditoria |
 | POST /api/draft | operator | plano completo | prévia com reserva por 5 minutos |
 | POST /api/approve | admin | op_id, serial, commands_hash, password, accept_warnings | confirmação após leitura da OLT |
-| POST /api/run_simulation | admin | op_id | executa só no simulador; em produção responde 409 |
+| POST /api/run_simulation | admin | op_id | exige liberação; devolve tarefa; 409 com READ_ONLY=true |
 | POST /api/check, /api/cancel | operator | op_id | verificação por leitura, cancelamento |
 | POST /api/resolve, /api/attest | admin | op_id e note | encerra falha parcial, registra conferência humana |
 | GET /api/replacements, /api/replacement | admin | nenhuma ou op_id | reprovisionamentos e detalhe |
 | POST /api/replace_start | admin | olt_id, serial, pon, onu_id | inicia backup e prévia em segundo plano; devolve a tarefa |
 | GET /api/replacement_job, /api/replacement_jobs | admin | job_id ou nenhuma | progresso e leituras em andamento |
 | POST /api/replace_confirm | admin | op_id, serial, onu_id, commands_hash, password, accept_outage | confirmação ou retomada |
-| POST /api/replace_run | admin | op_id | só simulador, exige liberação criada no servidor |
+| POST /api/replace_run | admin | op_id | exige liberação; devolve tarefa; 409 com READ_ONLY=true |
 | POST /api/replace_verify, /api/replace_cancel | admin | op_id | leitura de conferência, cancelamento |
 | POST /api/replace_resolve | admin | op_id e note | encerra pendência |
 | GET /api/users | admin | nenhuma | contas sem hashes |

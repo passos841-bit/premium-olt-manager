@@ -7,11 +7,19 @@ import hashlib
 import json
 import re
 
+import time
+
 from . import parsers, plans, writer
-from .simulator import SimulatedChannel
+from .driver import DeviceError, TransportError
 from .writer import Aborted, Refused
 
 PHASES = ("deprovision", "register", "service")
+# Linhas que carregam serviço. Numa ONU recém-cadastrada, qualquer outra linha é tratada como
+# padrão do equipamento. Os padrões reais da C300 ainda não foram observados.
+_SERVICE = re.compile(r"(?i)^(tcont|gemport|service-port|service|switchport-bind|switchport|flow|vlan-filter-mode|"
+                      r"vlan-filter|vlan|dhcp-ip|wan-ip|wan|pppoe|ip-host|tr069-mgmt|security-mgmt)\b")
+_LABEL = re.compile(r"^(name|description)\b")
+ONLINE_TRIES, ONLINE_WAIT = 12, 10.0
 
 
 def block(raw, head):
@@ -124,15 +132,19 @@ def capture(reader, pon, onu_id, serial, ports):
                 gpon_state=state.get("state", "unknown"), onu_rx=rx)
 
 
-def observe(reader, backup, ports):
-    """Situação atual do ID aprovado e das demais ONUs da porta, só com leituras."""
+def observe(reader, backup, ports, *, tolerate=False):
+    """Situação atual do ID aprovado e das demais ONUs da porta, só com leituras.
+
+    Com `tolerate`, usado depois que o próprio fluxo mexeu na ONU, linhas padrão do equipamento
+    são separadas em `defaults`. Antes de desautorizar a comparação é sempre exata.
+    """
     pon, onu_id, serial, index = backup["pon"], backup["onu_id"], backup["serial"], _index(backup)
     configs = _ports(reader, ports)
     registered = configs[pon][1]
     neighbors = {str(i): list(v) for i, v in registered.items() if i != onu_id}
     elsewhere = any(sn == serial for port, (_, items) in configs.items()
                     for i, (_, sn) in items.items() if (port, i) != (pon, onu_id))
-    interface, omci = [], []
+    interface, omci, defaults = [], [], []
     if elsewhere:
         situation = "foreign"
     elif onu_id not in registered:
@@ -142,14 +154,29 @@ def observe(reader, backup, ports):
     else:
         interface = block(reader.read(f"show running-config interface gpon-onu_{index}"),
                           f"interface gpon-onu_{index}")
-        try:
-            omci = block(reader.read(f"show onu running config gpon-onu_{index}"), f"pon-onu-mng gpon-onu_{index}")
-        except KeyError:  # o simulador não devolve bloco para uma ONU sem serviço
-            omci = []
         if interface is None:
             raise ValueError("Interface ilegível.")
-        omci = omci or []
-        if interface == backup["interface"] and omci == backup["omci"]:
+        try:
+            omci = block(reader.read(f"show onu running config gpon-onu_{index}"),
+                         f"pon-onu-mng gpon-onu_{index}") or []
+        except TransportError:
+            raise
+        except (KeyError, DeviceError):
+            # Sem bloco OMCI (ainda não aplicado). Se a leitura falhou por outro motivo, o bloco
+            # parece vazio: antes de desautorizar isso recusa, e no fim não passa por conferido.
+            omci = []
+        if tolerate:
+            def split(lines, wanted):
+                keep = [x for x in lines if x in wanted or _SERVICE.match(x) or _LABEL.match(x)]
+                defaults.extend(x for x in lines if x not in keep)
+                return keep
+            if any(_SERVICE.match(line) for line in interface + omci):
+                interface, omci = split(interface, backup["interface"]), split(omci, backup["omci"])
+            else:  # recém-cadastrada: nada de serviço, só o que o equipamento pôs sozinho
+                defaults, interface, omci = interface + omci, [], []
+        # Depois de uma intervenção a ordem não conta: a OLT exibe na ordem dela, não na de envio.
+        shape = sorted if tolerate else list
+        if shape(interface) == shape(backup["interface"]) and shape(omci) == shape(backup["omci"]):
             situation = "original"
         elif not interface and not omci:
             situation = "registered_empty"
@@ -157,12 +184,12 @@ def observe(reader, backup, ports):
             situation = "partial"
         else:
             situation = "foreign"
-    return dict(situation=situation, neighbors=neighbors, interface=interface, omci=omci)
+    return dict(situation=situation, neighbors=neighbors, interface=interface, omci=omci, defaults=defaults)
 
 
 def _read(reader, backup, ports):
     try:
-        return observe(reader, backup, ports)
+        return observe(reader, backup, ports, tolerate=True)
     except Exception:
         raise Aborted("Não foi possível ler a situação na OLT.", uncertain=True) from None
 
@@ -180,6 +207,8 @@ def _expect(channel, backup, ports, baseline, situation, record, step):
     if now["situation"] != situation:
         record(step, "divergente", now["situation"])
         raise Aborted(f"Conferência falhou em: {step}.", uncertain=False)
+    if now["defaults"]:
+        record(step, "padrões do equipamento", ", ".join(sorted({x.split()[0] for x in now["defaults"]})))
     record(step, "confirmada", "demais ONUs da porta sem alteração")
 
 
@@ -193,16 +222,15 @@ def _missing(backup, now):
     return ["configure terminal", *lines, "end"]
 
 
-def execute(channel, backup, ports, record, *, restore_only=False):
+def execute(channel, backup, ports, record, *, restore_only=False, sleep=time.sleep):
     """Desautoriza e restaura. `restore_only` retoma uma falha enviando apenas o que falta."""
-    if type(channel) is not SimulatedChannel:
-        raise Refused("Nesta versão não existe canal de escrita para equipamento real.")
+    writer.require_writer(channel)
     plan = commands(backup)
     for phase in PHASES:
         for command in plan[phase]:
             guard(command, backup, phase)
     try:
-        before = observe(channel, backup, ports)
+        before = observe(channel, backup, ports, tolerate=restore_only)
     except Exception:
         raise Refused("Não foi possível conferir a situação atual na OLT.") from None
     baseline, situation = before["neighbors"], before["situation"]
@@ -236,11 +264,18 @@ def execute(channel, backup, ports, record, *, restore_only=False):
     _expect(channel, backup, ports, baseline, "original", record, "conferência final")
     result = dict(situation="original", gpon_state="unknown", onu_rx=None, internet="nao_verificada")
     try:
-        states = parsers.states(channel.read(f'show gpon onu state gpon-olt_{backup["pon"]}'), backup["pon"])
-        result["gpon_state"] = states.get(backup["onu_id"], {}).get("state", "unknown")
+        # A ONU leva algum tempo para voltar depois do cadastro. Só leituras, com limite.
+        for attempt in range(ONLINE_TRIES):
+            states = parsers.states(channel.read(f'show gpon onu state gpon-olt_{backup["pon"]}'), backup["pon"])
+            result["gpon_state"] = states.get(backup["onu_id"], {}).get("state", "unknown")
+            if result["gpon_state"] == "working" or backup["gpon_state"] != "working":
+                break
+            if attempt + 1 < ONLINE_TRIES:
+                sleep(ONLINE_WAIT)
         if result["gpon_state"] == "working":
             result["onu_rx"] = parsers.optical(
                 channel.read(f"show pon power attenuation gpon-onu_{_index(backup)}")).get("onu_rx")
+        record("estado GPON depois", result["gpon_state"], "")
     except Exception:
         record("leitura de estado", "incompleta", "configuração já conferida")
     return result

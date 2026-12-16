@@ -86,6 +86,7 @@ class SimulatedChannel(SimulatedOLT):
     def __init__(self, faults=None, state="working"):
         super().__init__()
         self.sent = []
+        self.defaults = dict(interface=[], omci=[])  # linhas que um cadastro novo "traz sozinho"
         self.faults = dict(faults or {})
         self.state = state
         self._mode = "ZXAN#"
@@ -163,7 +164,9 @@ class SimulatedChannel(SimulatedOLT):
 
     def install(self, pon, onu_id, serial, lines, omci, model="HGU-MITRA/ASKY"):
         """Coloca uma ONU já configurada no simulador, para ensaiar o reprovisionamento."""
+        saved, self.defaults = self.defaults, dict(interface=[], omci=[])
         self._register(pon, onu_id, model, serial)
+        self.defaults = saved
         index = f"gpon-onu_{pon}:{onu_id}"
         for line in lines:
             self._append(f"show running-config interface {index}", f"interface {index}", line)
@@ -172,6 +175,9 @@ class SimulatedChannel(SimulatedOLT):
 
     def _append(self, key, header, line):
         body = self.responses.get(key, header + "\n!").removesuffix("!")
+        word = line.split()[0]
+        if word in ("name", "description"):  # a C300 substitui, não acumula
+            body = "".join(x for x in body.splitlines(True) if x.split()[:1] != [word])
         self.responses[key] = f"{body} {line}\n!"
 
     def _register(self, pon, onu_id, model, serial):
@@ -187,6 +193,10 @@ class SimulatedChannel(SimulatedOLT):
         self.responses[f"show gpon onu state {port}"] = "\n".join(rows)
         self.responses[f"show pon power attenuation {index}"] = (
             "OLT ONU Attenuation\n up Rx :-21.0(dbm) Tx:2.0(dbm) 23.0(dB)\n down Tx :6.0(dbm) Rx:-19.5(dbm) 25.5(dB)")
+        for line in self.defaults["interface"]:
+            self._append(f"show running-config interface {index}", f"interface {index}", line)
+        for line in self.defaults["omci"]:
+            self._append(f"show onu running config {index}", f"pon-onu-mng {index}", line)
         waiting = self.responses["show gpon onu uncfg"].splitlines()
         self.responses["show gpon onu uncfg"] = "\n".join(line for line in waiting if serial not in line)
 

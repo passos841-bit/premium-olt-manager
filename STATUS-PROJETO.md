@@ -273,3 +273,21 @@ Publicado no painel. READ_ONLY=true. Nenhuma desautorização ou autorização r
 **Validação.** Contêiner de produção: arquivos idênticos, 401 sem sessão, READ_ONLY true. Navegador contra a AMARO real em instância temporária no mesmo contêiner: resposta inicial em 0,0 s, progresso de 0 a 21, página recarregada no meio com progresso retomado, prévia aos 34,7 s, pedido repetido sem nova leitura, aba antiga orientada, recarga automática no login, prévia cancelada, zero erros. 186 testes Python (43 PostgreSQL ignorados), 6 da tarefa e do fluxo no PostgreSQL isolado, 16 frontend, browser.cjs com leitura de 23 s.
 
 **Pendente.** O clique do administrador no painel de produção com a conta real (a senha é só dele). Conferir depois na auditoria: maintenance.read_started seguido de maintenance.preview.
+
+## Validação do administrador em produção • 16/12/2026 09:45 (Brasília)
+
+Geração de backup e prévia da copa.1 (MSTC0000A001, 1/8/16, ID 7) pelo painel, com a conta real, validada pelo administrador: barra de progresso funcionou. Auditoria (UTC): maintenance.read_started 12:45:21, maintenance.preview 12:45:56, evento "9 linhas, template veip-v1, leitura em 35 s", cancelamento 12:47:54. Encerra a pendência "clique com a conta real".
+
+## Fase 21 • Canal de escrita controlada • 16/12/2026
+
+Implementado, testado só em simulação e publicado **fechado**. READ_ONLY=true. Nenhuma ONU desautorizada ou autorizada; nenhum comando de configuração enviado à OLT.
+
+**Feito.** zte/channel.py, release.py, migração 006, liberação também na autorização, backup da porta, padrões de ONU nova, espera pela ONU, execução em segundo plano.
+
+**Trava.** O canal exige READ_ONLY=false; a aplicação não inicia assim. Habilitar pede mudança explícita em settings.py, em fase própria.
+
+**Evidências.** 207 testes Python (47 PostgreSQL ignorados); 106 de 106 no PostgreSQL isolado; 16 frontend; browser.cjs com liberação nos dois fluxos; 17 testes do canal contra CLI de mentira em PTY. Migração 006 em cópia do banco real: dados idênticos, 1 tabela nova. Produção: arquivos iguais ao repositório, canal recusa abrir, 279 ONUs, write_release 0.
+
+**Não comprovado na C300.** Modo de configuração, `no onu`, padrões de ONU nova, OMCI de ONU sem serviço, tempo de retorno, SmartOLT.
+
+**Próximo passo, com autorização específica.** Capturar respostas reais em sessão acompanhada e ensaiar em ONU de teste própria; decidir sobre READ_ONLY e `write`; revisar o texto do CLAUDE.md sobre o executor.

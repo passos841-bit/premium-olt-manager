@@ -12,7 +12,7 @@ from contextlib import contextmanager
 
 from . import zte
 from .db import Conflict, DatabaseError, now_iso
-from .zte import plans, writer
+from .zte import channel as controlled, parsers, plans, writer
 from .zte.simulator import SimulatedChannel
 
 TTL = 300
@@ -56,8 +56,30 @@ class Provisioning:
     def channel(self, oid):
         """Somente laboratório: a mesma OLT simulada durante a vida do processo."""
         if not self.service.simulated:
-            raise Blocked("Não existe canal de escrita para equipamento real.")
+            raise Blocked("Não há simulador em produção.")
         return self._channels.setdefault(oid, SimulatedChannel())
+
+    def writable(self):
+        return self.service.simulated or controlled.enabled()
+
+    @contextmanager
+    def writing(self, olt, grant):
+        """Canal para uma operação já liberada. Em produção fica fechado enquanto READ_ONLY=true."""
+        if self.service.simulated:
+            yield self.channel(olt["id"])
+            return
+        try:
+            device, login, enable = self.service.scheduler.load(olt)
+        except (OSError, ValueError):
+            raise Conflict("Vínculo de leitura da OLT indisponível.") from None
+        with controlled.open_channel(device, login, enable, grant) as channel:
+            yield channel
+
+    def refuse_if_closed(self, actor, op, event, action):
+        if not self.writable():
+            event(op["op_id"], actor, "execução", "bloqueada", "READ_ONLY=true")
+            self.db.audit(actor, action, op["olt_id"])
+            raise Blocked("Escrita desabilitada (READ_ONLY=true). Nenhum comando foi enviado à OLT.")
 
     @contextmanager
     def _reader(self, olt):
@@ -174,8 +196,20 @@ class Provisioning:
         with self.db.transaction() as tx:
             events = tx.all("SELECT seq,at,actor,step,outcome,detail FROM provision_events "
                             "WHERE op_id=? ORDER BY seq", op_id)
+        until = self.service.releases.until("provision", op) if op["state"] == "approved" else None
         return dict(op, events=events, register_commands=register, service_commands=service,
-                    executable=self.service.simulated)
+                    executable=self.writable(), released=bool(until), release_until=until)
+
+    def release(self, op_id, serial, actor="cli"):
+        op = self._load(op_id)
+        if op["state"] != "approved":
+            raise Conflict("Confirme a operação no painel antes de liberar.")
+        if serial != op["serial"]:
+            raise Conflict("Serial digitado não corresponde.")
+        until = self.service.releases.create("provision", op, actor)
+        self.db.audit(actor, "provision.released", f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]}')
+        self._event(op_id, actor, "liberação temporária", "criada", "uso único, um equipamento, 10 minutos")
+        return until
 
     # --- operações ------------------------------------------------------
     def draft(self, user, plan):
@@ -268,31 +302,55 @@ class Provisioning:
                     "pendência, ID e serial conferidos por leitura")
         return self.get(op["op_id"])
 
-    def execute(self, user, op_id):
+    def _executable(self, user, op_id):
         op = self._load(op_id)
-        actor = user["username"]
-        if not self.service.simulated:
-            self._event(op_id, actor, "execução", "bloqueada", "READ_ONLY=true")
-            self.db.audit(actor, "provision.blocked", op["olt_id"])
-            raise Blocked("Escrita desabilitada (READ_ONLY=true). Nenhum comando foi enviado à OLT.")
+        self.refuse_if_closed(user["username"], op, self._event, "provision.blocked")
         if op["state"] != "approved":
             raise Conflict("Confirme a operação antes de executar.")
-        plan = op["plan"]
-        if writer.digest(plan) != op["commands_hash"]:
+        if writer.digest(op["plan"]) != op["commands_hash"]:
             raise Conflict("O template mudou depois da confirmação.")
+        if not self.service.releases.until("provision", op):
+            raise Conflict("Sem liberação temporária válida para este equipamento.")
+        return op
+
+    def start_execute(self, user, op_id):
+        op = self._executable(user, op_id)
+        return self.service.jobs.start("authorize", op["olt_id"], ("authorize", op_id),
+                                       lambda job: self.execute(user, op_id, job)["op_id"])
+
+    def execute(self, user, op_id, job=None):
+        op = self._executable(user, op_id)
+        actor, plan = user["username"], op["plan"]
         olt = self.service.lookup(op["olt_id"])
         snapshot = self.inventory.snapshot(olt["id"])
         zte.simulate(plan, snapshot)
-        channel = self.channel(olt["id"])
-        record = lambda step, outcome, detail="": self._event(op_id, actor, step, outcome, detail)
+        commands = sum(writer.phases(plan), [])
+        grant = controlled.Grant(plan["serial"], plan["pon"], plan["onu_id"], frozenset(commands))
+
+        def record(step, outcome, detail=""):
+            self._event(op_id, actor, step, outcome, detail)
+            if job:
+                self.service.jobs.update(job, step=f"{step}: {outcome}")
+
+        if job:
+            self.service.jobs.wait_turn(job)
         with self.service.scheduler.exclusive(olt["id"]):
             self._state(op_id, "approved", "executing")
-            channel.sent.clear()
+            if not self.service.releases.consume("provision", op):
+                self._state(op_id, "executing", "approved")
+                raise Conflict("Sem liberação temporária válida para este equipamento.")
             state, message = "uncertain", "Falha inesperada durante a execução."
+            sent = None
             try:
-                result = writer.execute(channel, plan, {p["pon"] for p in snapshot["ports"]}, record)
+                with self.writing(olt, grant) as channel:
+                    sent = channel.sent
+                    if self.service.simulated:
+                        sent.clear()
+                    self._backup_port(op_id, channel, plan)
+                    record("backup da porta", "gravado")
+                    result = writer.execute(channel, plan, {p["pon"] for p in snapshot["ports"]}, record)
                 self._result(op_id, "verification", result)
-                state, message = "authorized", "ONU autorizada no simulador. Internet não verificada."
+                state, message = "authorized", "ONU autorizada. Internet não verificada."
             except writer.Refused as error:
                 state, message = "failed", str(error)
                 record("execução", "recusada sem alterações", error)
@@ -301,6 +359,10 @@ class Provisioning:
             except DatabaseError:
                 message = "Falha ao registrar o andamento. Confira a ONU antes de qualquer ação."
                 raise
+            except Exception:
+                if not sent:  # conexão ou backup falharam antes de qualquer envio
+                    state, message = "failed", "Falha antes do primeiro envio. Nada foi alterado."
+                    record("execução", "recusada sem alterações", message)
             finally:
                 self._state(op_id, "executing", state)
         if state in ("authorized", "failed"):
@@ -308,6 +370,13 @@ class Provisioning:
         self._result(op_id, "message", message)
         self.db.audit(actor, "provision." + state, f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]}')
         return self.get(op_id)
+
+    def _backup_port(self, op_id, reader, plan):
+        """Obrigatório antes de escrever: como a porta estava."""
+        raw = reader.read(f'show running-config interface gpon-olt_{plan["pon"]}')
+        _, registered = parsers.port_config(raw, plan["pon"])
+        self._result(op_id, "backup", dict(pon=plan["pon"], at=now_iso(),
+                                           registered={str(i): list(v) for i, v in sorted(registered.items())}))
 
     def check(self, user, op_id):
         """Somente leituras. Serve para a verificação posterior e para reconciliar falhas."""

@@ -65,3 +65,7 @@ PREMIUM_TEST_POSTGRES_URL=... python3 -m unittest tests.test_db_pg tests.test_re
 ## Reprovisionamento (Fase 20)
 
 `tests/test_replacement.py`: três templates, ida e volta idêntica, configuração fora do template, referência externa, serial e ID divergentes, um equipamento por vez, liberação única e expirada, mudança depois da confirmação, desconexão, timeout, erro e prompt em cada comando com retomada, comando ignorado em silêncio, mudança em ONU vizinha, ID ocupado, reinício, produção sem escrita, papéis e ausência de rota de liberação. `tests/browser.cjs` faz o ciclo no navegador, incluindo a liberação.
+
+## Canal de escrita (Fase 21)
+
+`tests/test_channel.py`: travas de READ_ONLY, ciclo completo e autorização pelo canal real contra `tests/fake_c300.py`, ausência de liberação, desconexão, timeout, erro, prompt e comando ignorado, retomada em nova sessão, padrões tolerados e padrões com serviço, ONU que não volta, backup que falha, lista fechada e canal morto após falha.

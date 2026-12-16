@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 import threading
+import time
 from unittest import TestCase, mock, skipUnless
 from urllib.parse import quote
 
@@ -41,7 +42,9 @@ class Base(TestCase):
     def approve(self, op, **changes):
         data = dict(op_id=op["op_id"], serial=op["serial"], commands_hash=op["commands_hash"],
                     password=self.secret["admin"], accept_warnings=True)
-        return self.flow.approve(self.admin, dict(data, **changes), "lab")
+        approved = self.flow.approve(self.admin, dict(data, **changes), "lab")
+        self.flow.release(approved["op_id"], approved["serial"])
+        return approved
 
     def ready(self, **changes):
         return self.approve(self.flow.draft(USER, dict(plan(), **changes)))
@@ -365,8 +368,15 @@ class Http(Base):
         self.assertEqual(self.call("operator", "approve", confirm).status, 403)
         self.assertEqual(self.call("operator", "run_simulation", {"op_id": oid}).status, 403)
         self.assertEqual(self.call("admin", "approve", dict(confirm, password=self.secret["admin"])).status, 200)
-        done = self.call("admin", "run_simulation", {"op_id": oid})
-        self.assertEqual((done.status, done.data["state"]), (200, "authorized"))
+        self.assertEqual(self.call("admin", "run_simulation", {"op_id": oid}).status, 409)  # sem liberação
+        self.svc.release(oid, confirm["serial"])
+        started = self.call("admin", "run_simulation", {"op_id": oid})
+        self.assertEqual(started.status, 200, started.data)
+        for _ in range(500):
+            if self.svc.jobs.get(started.data["job_id"])["state"] != "running":
+                break
+            time.sleep(0.01)
+        self.assertEqual(self.flow.get(oid)["state"], "authorized")
         self.assertEqual(self.call("admin", "draft", dict(plan(), extra=1)).status, 422)
         self.assertEqual(self.call("admin", "operation", query={"op_id": "../x"}).status, 422)
         self.assertEqual(len(self.call("operator", "operations", query={}).data), 1)

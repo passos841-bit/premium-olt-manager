@@ -139,9 +139,15 @@ export function operationView(op, user) {
           <button type="submit" class="primary">${icon('check',17)}Confirmar operação</button></footer></form>`
       : html`<p class="info">A confirmação precisa ser feita por um administrador. A prévia expira em 5 minutos.</p>
         <button type="button" data-action="cancel-op">Cancelar prévia</button>`) : null}
-    ${op.state==='approved' ? html`<footer class="form-footer"><button type="button" data-action="cancel-op">Cancelar</button>
+    ${op.state==='approved' ? html`<div class="confirm">
+      <p>${op.released ? `Liberação temporária ativa até ${date(new Date(op.release_until*1000).toISOString())}.`
+        : 'Para executar falta a liberação temporária, criada somente no servidor (uso único, este equipamento, 10 minutos):'}</p>
+      ${op.released ? null : html`<pre>docker compose exec panel python -m premium release ${op.op_id}</pre>`}
+      <footer class="form-footer"><button type="button" data-action="cancel-op">Cancelar</button>
+        <button type="button" data-action="open-op" data-op="${op.op_id}">Atualizar</button>
         ${!op.executable ? html`<p class="info">${icon('lock',16)} Execução bloqueada por READ_ONLY=true. Nenhuma alteração foi feita na OLT.</p>`
-          : admin(user) ? html`<button type="button" class="primary" data-action="run-op">Executar no simulador</button>` : null}</footer>` : null}
+          : admin(user) ? html`<button type="button" class="primary" data-action="run-op">Executar no simulador</button>` : null}</footer></div>` : null}
+    <div id="plan-job" role="status" aria-live="polite"></div>
     ${verification(op.state==='authorized' ? op.result.verification : op.result.reconciliation, op.result.internet_attested)}
     ${['authorized','partial','uncertain'].includes(op.state) ? html`<button type="button" data-action="check-op">${open?'Reconciliar por leitura':'Verificar novamente'}</button>` : null}
     ${open ? html`<p class="warnings">Nada é repetido ou desfeito automaticamente. ID e serial seguem bloqueados até a resolução manual.</p>` : null}

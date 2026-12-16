@@ -183,3 +183,20 @@ Estados: preview, approved, executing, completed, failed, partial, uncertain, re
 - Tempo que a ONU leva para aceitar o cadastro depois do `no onu`.
 - Itens da Fase 19: janela, pessoa no local, PPPoE e Wi-Fi anotados, SmartOLT, backup da configuração da OLT, decisão sobre `write`.
 - Enquanto isso, o teste só pode ser manual, pelo roteiro em backups/fase19/.
+
+## Canal de escrita controlada (Fase 21)
+
+Módulo `premium/zte/channel.py`. O executor de leitura (`driver.py`) não mudou.
+
+**Fechado em produção.** O canal exige `READ_ONLY=false`. O painel recusa iniciar assim (`settings.py`), portanto hoje ele não pode ser aberto na implantação. Habilitar escrita exige mudar essa linha numa fase própria, com autorização específica.
+
+**Para abrir (quando autorizado):** confirmação administrativa; liberação criada no servidor (`python -m premium release <op_id>`), uma por vez, presa a operação, OLT, serial, porta, ID e hash, 10 minutos, um uso; backup gravado antes do primeiro envio (configuração da ONU no reprovisionamento, ocupação da porta na autorização). O canal só aceita os comandos da prévia, um único `no onu` e um único cadastro. Falha de envio encerra o canal: nada é reenviado nem reconectado no meio de um bloco. O comando `release` imprime o roteiro manual.
+
+**Padrões de uma ONU recém-cadastrada.** Depois do cadastro feito pela própria operação, linhas sem serviço são toleradas e registradas na auditoria pelo primeiro termo. Linha com serviço (tcont, gemport, service-port, switchport, flow, vlan etc.) interrompe. Antes de desautorizar a comparação é exata. Os padrões reais da C300 não foram observados.
+
+**Depois da execução.** Releitura da configuração, demais ONUs da porta, estado GPON (espera até 2 minutos quando a ONU operava antes) e Rx. Internet continua sem verificação.
+
+**Testado somente em simulação:** memória e uma CLI de mentira em terminal local (`tests/test_channel.py`).
+
+### Ainda desconhecido na C300 real
+Prompts e mensagens do modo de configuração; resposta do `no onu`; padrões de uma ONU nova; leitura OMCI de ONU sem serviço; tempo para a ONU voltar; confirmação interativa em algum comando (o canal pararia por falta de prompt); comportamento do SmartOLT; `write` (não é enviado).

@@ -134,10 +134,16 @@ def verify(reader, plan):
     return result
 
 
+def require_writer(channel):
+    """Só o simulador ou o canal controlado, por tipo exato. Nada parecido é aceito."""
+    from .channel import ControlledChannel
+    if type(channel) not in (SimulatedChannel, ControlledChannel):
+        raise Refused("Canal de escrita não reconhecido.")
+
+
 def execute(channel, plan, ports, record):
-    """Executa o plano aprovado no simulador. `record(passo, resultado, detalhe)` grava antes de prosseguir."""
-    if type(channel) is not SimulatedChannel:
-        raise Refused("Nesta versão não existe canal de escrita para equipamento real.")
+    """Executa o plano aprovado. `record(passo, resultado, detalhe)` grava antes de prosseguir."""
+    require_writer(channel)
     register, service = phases(plan)
     for command in register + service:
         guard(command, plan)  # recusa o plano inteiro antes do primeiro envio

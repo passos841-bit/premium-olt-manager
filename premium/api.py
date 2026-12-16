@@ -163,7 +163,7 @@ class Api:
             return flow.approve(user, data, ip)
         if route == "run_simulation":
             fields(data, ["op_id"])
-            return flow.execute(user, data["op_id"])
+            return flow.start_execute(user, data["op_id"])
         fields(data, ["op_id", "note"])
         return (flow.resolve if route == "resolve" else flow.attest)(user, data["op_id"], data["note"])
 
@@ -192,7 +192,7 @@ class Api:
             fields(data, ["op_id", "note"])
             return flow.resolve(user, data["op_id"], data["note"])
         fields(data, ["op_id"])
-        action = {"replacement": flow.get, "replace_run": lambda i: flow.execute(user, i),
+        action = {"replacement": flow.get, "replace_run": lambda i: flow.start_execute(user, i),
                   "replace_verify": lambda i: flow.start_check(user, i),
                   "replace_cancel": lambda i: flow.cancel(user, i)}[route]
         return action(data["op_id"])

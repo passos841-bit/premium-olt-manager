@@ -65,7 +65,7 @@ export type OperationState = 'preview' | 'approved' | 'executing' | 'authorized'
 export type OperationSummary = {op_id:string; olt_id:string; serial:string; pon:string; onu_id:number; state:OperationState; actor:string; approver:string | null; created_at:string; updated_at:string}
 export type Verification = {checked:boolean; registered:boolean; configured:boolean; template:boolean; gpon_state:string; onu_rx:number | null; internet:'nao_verificada'; at?:string}
 export type Operation = OperationSummary & {
-  plan:Plan; commands_hash:string; warnings:string[]; executable:boolean
+  plan:Plan; commands_hash:string; warnings:string[]; executable:boolean; released:boolean; release_until:number | null
   register_commands:string[]; service_commands:string[]
   events:{seq:number; at:string; actor:string; step:string; outcome:string; detail:string}[]
   result:{message?:string; verification?:Verification; reconciliation?:Verification; internet_attested?:{by:string; at:string; note:string}}
@@ -95,5 +95,5 @@ export type Replacement = ReplacementSummary & {
   result:{message?:string; verification?:{gpon_state:string; onu_rx:number | null}; reconciliation?:{situation:string; at:string}}
   events:{seq:number; at:string; actor:string; step:string; outcome:string; detail:string}[]
 }
-export type ReplaceJob = {job_id:string; kind:'backup' | 'confirm' | 'check'; olt_id:string; state:'running' | 'done' | 'failed'
+export type ReplaceJob = {job_id:string; kind:'backup' | 'confirm' | 'check' | 'execute' | 'authorize'; olt_id:string; state:'running' | 'done' | 'failed'
   step:string; done:number; total:number; seconds:number; op_id:string | null; error:string | null}

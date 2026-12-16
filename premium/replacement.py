@@ -10,12 +10,10 @@ import uuid
 from contextlib import contextmanager
 
 from .db import Conflict, DatabaseError, now_iso
-from .jobs import Jobs
 from .provisioning import OPEN as PROVISION_OPEN, Blocked, _NOTE, _OP
-from .zte import replacer, writer
+from .zte import channel as controlled, replacer, writer
 
 TTL = 600
-RELEASE_TTL = 600
 OPEN = ("preview", "approved", "executing", "partial", "uncertain", "recovery")
 
 
@@ -25,7 +23,7 @@ class Replacement:
         self.db = service.db
         self.inventory = service.inventory
         self.provisioning = service.provisioning
-        self.jobs = Jobs(service)
+        self.jobs = service.jobs
 
     def _event(self, op_id, actor, step, outcome, detail=""):
         with self.db.transaction(write=True) as tx:
@@ -93,11 +91,10 @@ class Replacement:
         with self.db.transaction() as tx:
             events = tx.all("SELECT seq,at,actor,step,outcome,detail FROM maint_events WHERE op_id=? ORDER BY seq",
                             op_id)
-            release = tx.one("SELECT expires_at,used_at FROM maint_release WHERE op_id=?", op_id)
-        released = bool(release and not release["used_at"] and release["expires_at"] > time.time())
-        return dict(op, events=events, commands=replacer.commands(op["backup"]), released=released,
-                    release_until=release["expires_at"] if released else None,
-                    executable=self.service.simulated)
+        until = (self.service.releases.until("replace", op)
+                 if op["state"] in ("approved", "recovery") else None)
+        return dict(op, events=events, commands=replacer.commands(op["backup"]), released=bool(until),
+                    release_until=until, executable=self.provisioning.writable())
 
     def _request(self, data):
         """Conferências que não precisam da OLT: erros aparecem na hora."""
@@ -206,8 +203,7 @@ class Replacement:
             self._state(op_id, op["state"], "cancelled")
         else:
             raise Conflict("Somente o que ainda não foi executado pode ser cancelado.")
-        with self.db.transaction(write=True) as tx:
-            tx.execute("DELETE FROM maint_release WHERE op_id=?", op_id)
+        self.service.releases.revoke(op_id)
         self._event(op_id, user["username"], "cancelamento", "cancelada")
         return self.get(op_id)
 
@@ -264,50 +260,60 @@ class Replacement:
             raise Conflict("Confirme a operação no painel antes de liberar.")
         if serial != op["serial"]:
             raise Conflict("Serial digitado não corresponde.")
-        until = int(time.time()) + RELEASE_TTL
-        with self.db.transaction(write=True) as tx:
-            tx.lock("provision")
-            tx.execute("DELETE FROM maint_release")  # nunca há duas liberações
-            tx.execute("INSERT INTO maint_release(slot,op_id,serial,pon,onu_id,commands_hash,actor,expires_at,used_at) "
-                       "VALUES(1,?,?,?,?,?,?,?,NULL)", op_id, op["serial"], op["pon"], op["onu_id"],
-                       op["commands_hash"], actor[:64], until)
-            tx.audit(actor, "maintenance.released", f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]}')
+        until = self.service.releases.create("replace", op, actor)
+        self.db.audit(actor, "maintenance.released", f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]}')
         self._event(op_id, actor, "liberação temporária", "criada", "uso único, um equipamento, 10 minutos")
         return until
 
-    def _consume(self, op):
-        with self.db.transaction(write=True) as tx:
-            tx.lock("provision")
-            done = tx.execute(
-                "UPDATE maint_release SET used_at=? WHERE op_id=? AND serial=? AND pon=? AND onu_id=? "
-                "AND commands_hash=? AND used_at IS NULL AND expires_at>?",
-                now_iso(), op["op_id"], op["serial"], op["pon"], op["onu_id"], op["commands_hash"], int(time.time()))
-            return done.rowcount == 1
-
-    def execute(self, user, op_id):
+    def _executable(self, user, op_id):
         op = self._load(op_id)
-        actor, state = user["username"], op["state"]
-        if not self.service.simulated:
-            self._event(op_id, actor, "execução", "bloqueada", "READ_ONLY=true")
-            self.db.audit(actor, "maintenance.blocked", op["olt_id"])
-            raise Blocked("Escrita desabilitada (READ_ONLY=true). Nenhum comando foi enviado à OLT.")
-        if state not in ("approved", "recovery"):
+        self.provisioning.refuse_if_closed(user["username"], op, self._event, "maintenance.blocked")
+        if op["state"] not in ("approved", "recovery"):
             raise Conflict("Confirme a operação antes de executar.")
+        if not self.service.releases.until("replace", op):
+            raise Conflict("Sem liberação temporária válida para este equipamento.")
+        return op
+
+    def start_execute(self, user, op_id):
+        op = self._executable(user, op_id)
+        return self.jobs.start("execute", op["olt_id"], ("execute", op_id),
+                               lambda job: self.execute(user, op_id, job)["op_id"])
+
+    def execute(self, user, op_id, job=None):
+        op = self._executable(user, op_id)
+        actor, state, backup = user["username"], op["state"], op["backup"]
         olt = self.service.lookup(op["olt_id"])
-        channel = self.provisioning.channel(olt["id"])
         ports = self._ports(olt["id"])
-        record = lambda step, outcome, detail="": self._event(op_id, actor, step, outcome, detail)
         restore = state == "recovery"
+        plan = replacer.commands(backup)
+        allowed = plan["register"] + plan["service"] + ([] if restore else plan["deprovision"])
+        grant = controlled.Grant(op["serial"], op["pon"], op["onu_id"], frozenset(allowed), removal=not restore)
+
+        def record(step, outcome, detail=""):
+            self._event(op_id, actor, step, outcome, detail)
+            if job:
+                self.jobs.update(job, step=f"{step}: {outcome}")
+
+        if job:
+            self.jobs.wait_turn(job)
         with self.service.scheduler.exclusive(olt["id"]):
-            if not self._consume(op):
-                raise Conflict("Sem liberação temporária válida para este equipamento.")
             self._state(op_id, state, "executing")
-            channel.sent.clear()
+            if not self.service.releases.consume("replace", op):
+                self._state(op_id, "executing", state)
+                raise Conflict("Sem liberação temporária válida para este equipamento.")
             final, message = "uncertain", "Falha inesperada durante a execução."
+            sent = None
             try:
-                self._result(op_id, "verification", replacer.execute(
-                    channel, op["backup"], ports, record, restore_only=restore))
-                final, message = "completed", "Configuração original restaurada no simulador. Internet não verificada."
+                with self.provisioning.writing(olt, grant) as channel:
+                    sent = channel.sent
+                    if self.service.simulated:
+                        sent.clear()
+                    result = replacer.execute(channel, backup, ports, record, restore_only=restore)
+                self._result(op_id, "verification", result)
+                final = "completed"
+                message = "Configuração original restaurada. Internet não verificada."
+                if backup["gpon_state"] == "working" and result["gpon_state"] != "working":
+                    message = "Configuração restaurada, mas a ONU ainda não voltou a operar. Confira no local."
             except writer.Refused as error:
                 # Numa retomada, recusar não devolve o cliente: a pendência continua.
                 final, message = "partial" if restore else "failed", str(error)
@@ -317,6 +323,10 @@ class Replacement:
             except DatabaseError:
                 message = "Falha ao registrar o andamento. Confira a ONU antes de qualquer ação."
                 raise
+            except Exception:
+                if not sent:
+                    final, message = "partial" if restore else "failed", "Falha antes do primeiro envio."
+                    record("execução", "recusada sem novos envios", message)
             finally:
                 self._state(op_id, "executing", final)
         self._result(op_id, "message", message)
@@ -340,7 +350,7 @@ class Replacement:
         ports = self._ports(olt["id"])
         with self._tracked(olt, job, len(ports) + 2) as reader:
             try:
-                now = replacer.observe(reader, op["backup"], ports)
+                now = replacer.observe(reader, op["backup"], ports, tolerate=True)
             except Exception:
                 raise Conflict("Leitura incompleta. Repita a consulta.") from None
         self._result(op_id, "reconciliation", dict(situation=now["situation"], at=now_iso()))

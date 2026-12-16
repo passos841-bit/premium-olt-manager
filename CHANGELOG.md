@@ -62,3 +62,7 @@
 - Leituras do reprovisionamento em segundo plano, com progresso, sem pedidos duplicados e retomada do indicador ao recarregar.
 - O painel informa a versão publicada em cada resposta e se recarrega no login quando mudou; abas antigas recebem a orientação para recarregar.
 - Rotas que ainda leem a OLT na própria requisição esperam até 360 s.
+
+## 0.6.0 • 16/12/2026
+
+- Canal de escrita controlada, fechado enquanto READ_ONLY=true; liberação temporária única para autorização e reprovisionamento (migração 006); backup antes de escrever; tolerância registrada a padrões de ONU nova; espera pela ONU; execução em segundo plano.

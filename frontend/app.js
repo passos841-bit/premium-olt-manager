@@ -285,7 +285,7 @@ function showReplacement(op) {
   state.replacement=op
   if ($('#replacement')) loadReplacements()
 }
-const busy = on => document.querySelectorAll('#replace-form button[type=submit],#replace-approve-form button[type=submit]')
+const busy = on => document.querySelectorAll('#replace-form button[type=submit],#replace-approve-form button[type=submit],[data-action=replace-run],[data-action=run-op]')
   .forEach(button=>{button.disabled=on})
 /** Acompanha a leitura em segundo plano. Falhas de rede na consulta não a interrompem. */
 async function followJob(job) {
@@ -294,7 +294,8 @@ async function followJob(job) {
   const account=state.user
   let misses=0
   while (watching===job.job_id && state.user===account) {
-    if ($('#replace-job')) render($('#replace-job'),jobView(job) ?? html``)
+    const slot=$(job.kind==='authorize' ? '#plan-job' : '#replace-job')
+    if (slot) render(slot,jobView(job) ?? html``)
     busy(job.state==='running')
     if (job.state!=='running') break
     await new Promise(resolve=>setTimeout(resolve,1000))
@@ -308,9 +309,13 @@ async function followJob(job) {
   if (watching!==job.job_id) return
   watching=''
   busy(false)
+  const authorize=job.kind==='authorize'
   if (job.state==='done' && job.op_id && state.user===account) {
-    showReplacement(await api('replacement?'+new URLSearchParams({op_id:job.op_id})))
-  } else loadReplacements()
+    const query=new URLSearchParams({op_id:job.op_id})
+    if (authorize) showOperation(await api('operation?'+query))
+    else showReplacement(await api('replacement?'+query))
+  } else if (authorize) { toast(job.error); loadOperations() }
+  else loadReplacements()
 }
 function showOperation(op) {
   state.operation=op
@@ -463,11 +468,11 @@ async function perform(button) {
     }
     case 'open-op': showOperation(await api('operation?'+new URLSearchParams({op_id:button.dataset.op}))); $('#plan').scrollIntoView({block:'start'}); break
     case 'cancel-op': showOperation(await api('cancel',{op_id:state.operation.op_id})); break
-    case 'run-op': showOperation(await api('run_simulation',{op_id:state.operation.op_id})); break
+    case 'run-op': followJob(await api('run_simulation',{op_id:state.operation.op_id})); break
     case 'check-op': showOperation(await api('check',{op_id:state.operation.op_id})); break
     case 'replace-show': showReplacement(await api('replacement?'+new URLSearchParams({op_id:button.dataset.op}))); $('#replacement').scrollIntoView({block:'start'}); break
     case 'replace-open': showReplacement(await api('replacement?'+new URLSearchParams({op_id:state.replacement.op_id}))); break
-    case 'replace-run': showReplacement(await api('replace_run',{op_id:state.replacement.op_id})); break
+    case 'replace-run': followJob(await api('replace_run',{op_id:state.replacement.op_id})); break
     case 'replace-check': followJob(await api('replace_verify',{op_id:state.replacement.op_id})); break
     case 'replace-cancel': showReplacement(await api('replace_cancel',{op_id:state.replacement.op_id})); break
   }

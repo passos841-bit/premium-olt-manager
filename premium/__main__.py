@@ -62,11 +62,12 @@ def main():
     elif args.action == "release":
         value = input("Digite o serial do equipamento para liberar: ").strip().upper()
         try:
-            svc.replacement.release(args.op_id, value)
+            manual = svc.release(args.op_id, value)
         except (Conflict, ValueError) as exc:
             sys.exit(str(exc))
         print("Liberação de uso único criada: somente este equipamento, por 10 minutos. "
-              "READ_ONLY continua ativo e não existe canal de escrita para a OLT real.")
+              "Com READ_ONLY=true a escrita na OLT real continua bloqueada.")
+        print("\nGuarde o roteiro manual antes de executar:\n" + manual)
     elif args.action == "compare":
         from .reconcile import report
         try:

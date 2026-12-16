@@ -5,6 +5,8 @@ from .db import Conflict, Database
 from .inventory import Inventory
 from .provisioning import Provisioning
 from .replacement import Replacement
+from .jobs import Jobs
+from .release import Releases
 from .sync import Scheduler, BATCH
 
 LISTS = ("cards", "ports", "models", "profiles", "vlans", "onus", "pending", "history", "alarms")
@@ -28,6 +30,8 @@ class Service:
         self.inventory = Inventory(db)
         self.simulated = simulated
         self.scheduler = Scheduler(self.inventory, db)
+        self.jobs = Jobs(self)
+        self.releases = Releases(self.db)
         self.provisioning = Provisioning(self)
         self.replacement = Replacement(self)
 
@@ -35,6 +39,20 @@ class Service:
         self.db.init()
         if not self.inventory.olts():
             self.inventory.save_olt(settings.AMARO)
+
+    def release(self, op_id, serial, actor="cli"):
+        """Libera a operação (autorização ou reprovisionamento) e devolve o roteiro manual."""
+        with self.db.transaction() as tx:
+            replace = tx.one("SELECT 1 AS x FROM maint_ops WHERE op_id=?", op_id)
+        if replace:
+            self.replacement.release(op_id, serial, actor)
+            op = self.replacement.get(op_id)
+            plan = op["commands"]
+            return "\n".join(plan["register"] + plan["service"])
+        self.provisioning.release(op_id, serial, actor)
+        op = self.provisioning.get(op_id)
+        return ("Para desfazer à mão, somente depois de conferir o serial no ID:\n"
+                f'configure terminal\ninterface gpon-olt_{op["pon"]}\nno onu {op["onu_id"]}\nexit\nend')
 
     def lookup(self, oid):
         if not isinstance(oid, str) or not settings.SLUG.fullmatch(oid):

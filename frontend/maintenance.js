@@ -74,7 +74,8 @@ export function replacementView(op) {
   </div>`
 }
 
-const jobKinds = { backup:'Gerando backup e prévia', confirm:'Conferindo na OLT antes de confirmar', check:'Conferindo a situação na OLT' }
+const jobKinds = { backup:'Gerando backup e prévia', confirm:'Conferindo na OLT antes de confirmar', check:'Conferindo a situação na OLT',
+  execute:'Executando o reprovisionamento. Não desligue a ONU', authorize:'Autorizando a ONU' }
 
 /** @param {ReplaceJob} job */
 export function jobView(job) {
@@ -85,7 +86,7 @@ export function jobView(job) {
     ${job.total ? html`<progress max="${job.total}" value="${job.done}" aria-label="Progresso da leitura"></progress>`
       : html`<progress aria-label="Progresso da leitura"></progress>`}
     <span>${job.step}${job.total ? ` · ${job.done} de ${job.total}` : ''} · ${job.seconds} s</span>
-    <small>A leitura continua no servidor. Não é preciso repetir o pedido, mesmo que a página seja recarregada.</small></div>`
+    <small>A operação continua no servidor. Não é preciso repetir o pedido, mesmo que a página seja recarregada.</small></div>`
 }
 
 /** @param {ReplacementSummary[]} items */
