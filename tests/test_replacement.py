@@ -1,4 +1,5 @@
 import json
+import threading
 import time
 from unittest import TestCase, mock
 
@@ -15,6 +16,15 @@ from tests.helpers import account, maintenance_lab
 PORTS = {f"1/8/{n}" for n in range(1, 17)}
 ADMIN = dict(username="admin", role="admin")
 TARGET = "TEST00000007"
+
+
+def wait(flow, job):
+    for _ in range(500):
+        job = flow.jobs.get(job["job_id"])
+        if job["state"] != "running":
+            return job
+        time.sleep(0.01)
+    raise AssertionError("a tarefa não terminou")
 
 
 class Flow(base.Base):
@@ -196,6 +206,69 @@ class Memory(Cases, Flow):
     pass
 
 
+class Background(TestCase):
+    def setUp(self):
+        self.svc = base.laboratory()
+        self.target = maintenance_lab(self.svc)
+        self.flow = self.svc.replacement
+        self.channel = self.svc.provisioning.channel("amaro")
+
+    def test_progress_and_no_duplicate_reads(self):
+        gate, original = threading.Event(), self.channel.read
+
+        def slow(command):
+            gate.wait(5)
+            return original(command)
+
+        self.channel.read = slow
+        first = self.flow.start_prepare(ADMIN, self.target)
+        again = self.flow.start_prepare(ADMIN, self.target)
+        self.assertEqual((first["state"], again["job_id"]), ("running", first["job_id"]))
+        self.assertEqual([j["job_id"] for j in self.flow.jobs.active()], [first["job_id"]])
+        with self.assertRaisesRegex(Conflict, "em andamento"):
+            self.flow.start_prepare(dict(username="outro", role="admin"), self.target)
+        gate.set()
+        done = wait(self.flow, first)
+        self.assertEqual((done["state"], done["done"], done["total"]), ("done", done["total"], done["total"]))
+        commands = len(self.channel.commands)
+        repeated = self.flow.start_prepare(ADMIN, self.target)
+        self.assertEqual((repeated["state"], repeated["op_id"], len(self.channel.commands)),
+                         ("done", done["op_id"], commands))
+        self.assertEqual(len(self.flow.listing()), 1)
+
+    def test_waits_for_the_collection_instead_of_refusing(self):
+        self.svc.scheduler.active.add("amaro")
+        job = self.flow.start_prepare(ADMIN, self.target)
+        time.sleep(0.3)
+        status = self.flow.jobs.get(job["job_id"])
+        self.assertEqual((status["state"], status["done"]), ("running", 0))
+        self.assertIn("coleta", status["step"])
+        self.svc.scheduler.active.discard("amaro")
+        self.assertEqual(wait(self.flow, job)["state"], "done")
+
+    def test_failures_are_reported_and_unexpected_ones_hide_details(self):
+        def broken(command):
+            raise RuntimeError("valor-sensivel")
+
+        self.channel.read = broken
+        failed = wait(self.flow, self.flow.start_prepare(ADMIN, self.target))
+        self.assertEqual(failed["state"], "failed")
+        self.assertNotIn("valor-sensivel", json.dumps(failed))
+        with self.assertRaisesRegex(ValueError, "nada foi alterado"):
+            self.flow.jobs.get("0" * 32)
+
+    def test_password_is_checked_before_the_background_read(self):
+        secret = account(self.svc, "admin")["password"]
+        op = self.flow.prepare(ADMIN, self.target)
+        data = dict(op_id=op["op_id"], serial=TARGET, onu_id=7, commands_hash=op["commands_hash"],
+                    password="errada-errada-0000", accept_outage=True)
+        with self.assertRaisesRegex(Conflict, "Senha"):
+            self.flow.start_approve(ADMIN, data, "lab")
+        self.assertEqual(self.flow.jobs.active(), [])
+        job = wait(self.flow, self.flow.start_approve(ADMIN, dict(data, password=secret), "lab"))
+        self.assertEqual((job["state"], self.flow.get(op["op_id"])["state"]), ("done", "approved"))
+
+
 class Guard(TestCase):
     def test_closed_list_per_phase(self):
         lab = base.laboratory()
@@ -263,9 +336,18 @@ class Http(TestCase):
             headers[role] = {"content-type": "application/json", "cookie": f"{COOKIE}={reply.cookie}",
                              "x-csrf-token": reply.data["csrf"]}
         body = json.dumps(target).encode()
-        self.assertEqual(api.handle("POST", "replace_prepare", headers["operator"], "lab", body=body).status, 403)
+        self.assertEqual(api.handle("POST", "replace_start", headers["operator"], "lab", body=body).status, 403)
         self.assertEqual(api.handle("GET", "replacements", headers["operator"], "lab").status, 403)
-        self.assertEqual(api.handle("POST", "replace_prepare", headers["admin"], "lab", body=body).status, 200)
+        self.assertEqual(api.handle("GET", "replacement_jobs", headers["operator"], "lab").status, 403)
+        old = api.handle("POST", "replace_prepare", headers["admin"], "lab", body=body)
+        self.assertEqual(old.status, 409)  # aba aberta antes da atualização
+        self.assertIn("Recarregue", old.data["detail"])
+        started = api.handle("POST", "replace_start", headers["admin"], "lab", body=body)
+        self.assertEqual(started.status, 200, started.data)
+        job = wait(svc.replacement, started.data)
+        self.assertEqual(job["state"], "done", job)
+        status = api.handle("GET", "replacement_job", headers["admin"], "lab", {"job_id": job["job_id"]})
+        self.assertEqual(status.data["op_id"], job["op_id"])
         self.assertEqual(api.handle("POST", "release", headers["admin"], "lab", body=b"{}").status, 404)
         self.assertEqual(api.handle("POST", "replace_release", headers["admin"], "lab", body=b"{}").status, 404)
 
@@ -273,3 +355,14 @@ class Http(TestCase):
 @base.skipUnless(base._DSN, "PostgreSQL isolado não configurado")
 class Postgres(Cases, Flow):
     make_service = base.Postgres.make_service
+
+
+@base.skipUnless(base._DSN, "PostgreSQL isolado não configurado")
+class PostgresBackground(Background):
+    """A tarefa grava de outra thread; repetir o pedido consulta o banco real."""
+
+    def setUp(self):
+        self.svc = base.Postgres.make_service(self)
+        self.target = maintenance_lab(self.svc)
+        self.flow = self.svc.replacement
+        self.channel = self.svc.provisioning.channel("amaro")

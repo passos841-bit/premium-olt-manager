@@ -56,3 +56,9 @@
 - Reprovisionamento individual no painel (somente simulador): backup integral por leitura, prévia, confirmação, liberação temporária de um equipamento, execução conferida, retomada de falhas e auditoria (migração 005).
 - Comando `python -m premium release`.
 - Simulador passa a remover ONU e a aceitar o formato real das respostas da C300.
+
+## 0.5.1 • 16/12/2026
+
+- Leituras do reprovisionamento em segundo plano, com progresso, sem pedidos duplicados e retomada do indicador ao recarregar.
+- O painel informa a versão publicada em cada resposta e se recarrega no login quando mudou; abas antigas recebem a orientação para recarregar.
+- Rotas que ainda leem a OLT na própria requisição esperam até 360 s.

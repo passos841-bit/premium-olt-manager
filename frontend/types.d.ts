@@ -95,3 +95,5 @@ export type Replacement = ReplacementSummary & {
   result:{message?:string; verification?:{gpon_state:string; onu_rx:number | null}; reconciliation?:{situation:string; at:string}}
   events:{seq:number; at:string; actor:string; step:string; outcome:string; detail:string}[]
 }
+export type ReplaceJob = {job_id:string; kind:'backup' | 'confirm' | 'check'; olt_id:string; state:'running' | 'done' | 'failed'
+  step:string; done:number; total:number; seconds:number; op_id:string | null; error:string | null}

@@ -81,7 +81,7 @@ export const option = (value, text, current) => html`<option value="${value}" ${
 export const themeButton = () => document.documentElement.dataset.theme === 'dark'
   ? iconButton('theme', 'Usar tema claro', 'sun') : iconButton('theme', 'Usar tema escuro', 'moon')
 
-// Estas rotas leem a OLT dentro da requisição: o backup individual leva ~35 s na C300 e o servidor
-// ainda pode esperar até 300 s por outra sessão. As demais respondem só com o banco.
-export const OLT_READS = ['replace_prepare','replace_approve','replace_check','approve','check','discover']
+// Estas rotas leem a OLT dentro da requisição e o servidor pode esperar até 300 s por outra sessão.
+// O reprovisionamento (~35 s na C300) roda em segundo plano e é apenas consultado.
+export const OLT_READS = ['approve','check','discover']
 export const timeoutFor = endpoint => OLT_READS.includes(endpoint) ? 360000 : 20000

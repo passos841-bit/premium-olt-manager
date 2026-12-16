@@ -3,7 +3,7 @@ import { dashboard, rxChart, periods } from './charts.js'
 import { prepare, titles, groups, roles, admin, needsAdmin, baseQuery, listing, results, matching, csvContent, onuDetails, onuTimeline } from './pages.js'
 import { login, newUser, disableUser, oltForm, oltBody } from './forms.js'
 import { pendingKey, provision, planForm, planBody, suggest, operationView, operationsList } from './provision.js'
-import { replacementView, replacementsList } from './maintenance.js'
+import { replacementView, replacementsList, jobView } from './maintenance.js'
 
 const root = $('#app'), dialog = $('#dialog')
 const state = {
@@ -56,6 +56,7 @@ function signIn(message) {
   if (message) showError($('#login-form'),message)
 }
 
+let build, watching=''
 /** A sessão usa cookie HttpOnly. O token de CSRF vive somente na memória desta aba. */
 async function api(endpoint, body) {
   const headers = {Accept:'application/json'}
@@ -72,6 +73,12 @@ async function api(endpoint, body) {
     })
   } catch {
     throw new Error('Falha de comunicação com o servidor. Confirme o estado antes de repetir a operação.')
+  }
+  const served=response.headers.get('x-panel-build')
+  build ??= served
+  if (served && build!==served) {
+    if (endpoint==='login') { location.reload(); return new Promise(()=>{}) }
+    toast('O painel foi atualizado. Recarregue a página (Ctrl+F5).')
   }
   if (response.status===401 && endpoint==='me') return null
   if (response.status===401 && account && state.user===account) signIn('Sessão expirada. Entre novamente.')
@@ -269,13 +276,41 @@ async function loadReplacements() {
   if (!node) return
   if (state.replacement) render($('#replacement'),replacementView(state.replacement))
   try {
-    const items=await api('replacements')
+    const [items,jobs]=await Promise.all([api('replacements'),api('replacement_jobs')])
     if (node.isConnected) render(node,replacementsList(items))
+    if (jobs.length) followJob(jobs[0])
   } catch(e) { if (node.isConnected) node.textContent=e.message }
 }
 function showReplacement(op) {
   state.replacement=op
   if ($('#replacement')) loadReplacements()
+}
+const busy = on => document.querySelectorAll('#replace-form button[type=submit],#replace-approve-form button[type=submit]')
+  .forEach(button=>{button.disabled=on})
+/** Acompanha a leitura em segundo plano. Falhas de rede na consulta não a interrompem. */
+async function followJob(job) {
+  if (watching===job.job_id) return
+  watching=job.job_id
+  const account=state.user
+  let misses=0
+  while (watching===job.job_id && state.user===account) {
+    if ($('#replace-job')) render($('#replace-job'),jobView(job) ?? html``)
+    busy(job.state==='running')
+    if (job.state!=='running') break
+    await new Promise(resolve=>setTimeout(resolve,1000))
+    try {
+      job=await api('replacement_job?'+new URLSearchParams({job_id:job.job_id}))
+      misses=0
+    } catch(e) {
+      if (++misses>=5) { job={...job,state:'failed',error:e.message}; }
+    }
+  }
+  if (watching!==job.job_id) return
+  watching=''
+  busy(false)
+  if (job.state==='done' && job.op_id && state.user===account) {
+    showReplacement(await api('replacement?'+new URLSearchParams({op_id:job.op_id})))
+  } else loadReplacements()
 }
 function showOperation(op) {
   state.operation=op
@@ -433,7 +468,7 @@ async function perform(button) {
     case 'replace-show': showReplacement(await api('replacement?'+new URLSearchParams({op_id:button.dataset.op}))); $('#replacement').scrollIntoView({block:'start'}); break
     case 'replace-open': showReplacement(await api('replacement?'+new URLSearchParams({op_id:state.replacement.op_id}))); break
     case 'replace-run': showReplacement(await api('replace_run',{op_id:state.replacement.op_id})); break
-    case 'replace-check': showReplacement(await api('replace_check',{op_id:state.replacement.op_id})); break
+    case 'replace-check': followJob(await api('replace_verify',{op_id:state.replacement.op_id})); break
     case 'replace-cancel': showReplacement(await api('replace_cancel',{op_id:state.replacement.op_id})); break
   }
 }
@@ -490,7 +525,7 @@ document.addEventListener('submit',async event=>{
   button.disabled=true
   const fields=Object.fromEntries(new FormData(form))
   const endpoint=form.getAttribute('id').replace('-form','')
-  const apiRoute={replace:'replace_prepare','replace-approve':'replace_approve'}[endpoint] ?? endpoint
+  const apiRoute={replace:'replace_start','replace-approve':'replace_confirm'}[endpoint] ?? endpoint
   const label=button.innerHTML
   if (OLT_READS.includes(apiRoute)) button.textContent='Lendo a OLT… pode levar 1 minuto'
   try {
@@ -505,10 +540,10 @@ document.addEventListener('submit',async event=>{
         commands_hash:state.operation.commands_hash,password:fields.password,accept_warnings:form.elements.accept_warnings?.checked===true})
       showOperation(operation)
     } else if (endpoint==='replace') {
-      showReplacement(await api('replace_prepare',{olt_id:fields.olt_id,serial:fields.serial.trim().toUpperCase(),
+      followJob(await api('replace_start',{olt_id:fields.olt_id,serial:fields.serial.trim().toUpperCase(),
         pon:fields.pon.trim(),onu_id:Number(fields.onu_id)}))
     } else if (endpoint==='replace-approve') {
-      showReplacement(await api('replace_approve',{op_id:state.replacement.op_id,serial:fields.serial.trim().toUpperCase(),
+      followJob(await api('replace_confirm',{op_id:state.replacement.op_id,serial:fields.serial.trim().toUpperCase(),
         onu_id:Number(fields.onu_id),commands_hash:state.replacement.commands_hash,password:fields.password,
         accept_outage:form.elements.accept_outage?.checked===true}))
     } else if (endpoint==='replace-resolve') {
@@ -527,6 +562,7 @@ document.addEventListener('submit',async event=>{
     else if (apiRoute==='approve' || apiRoute==='draft') loadOperations()
   } finally {
     button.innerHTML=label
+    if (watching && apiRoute.startsWith('replace')) queueMicrotask(()=>busy(true))
     if (form.elements.password) form.elements.password.value=''
     button.disabled=false
   }

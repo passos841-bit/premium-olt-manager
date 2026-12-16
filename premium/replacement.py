@@ -7,8 +7,10 @@ import json
 import re
 import time
 import uuid
+from contextlib import contextmanager
 
 from .db import Conflict, DatabaseError, now_iso
+from .jobs import Jobs
 from .provisioning import OPEN as PROVISION_OPEN, Blocked, _NOTE, _OP
 from .zte import replacer, writer
 
@@ -23,6 +25,7 @@ class Replacement:
         self.db = service.db
         self.inventory = service.inventory
         self.provisioning = service.provisioning
+        self.jobs = Jobs(service)
 
     def _event(self, op_id, actor, step, outcome, detail=""):
         with self.db.transaction(write=True) as tx:
@@ -96,9 +99,10 @@ class Replacement:
                     release_until=release["expires_at"] if released else None,
                     executable=self.service.simulated)
 
-    def prepare(self, user, data):
+    def _request(self, data):
+        """Conferências que não precisam da OLT: erros aparecem na hora."""
         olt = self.service.lookup(data["olt_id"])
-        oid, actor, serial, pon, onu_id = olt["id"], user["username"], data["serial"], data["pon"], data["onu_id"]
+        oid, serial, pon, onu_id = olt["id"], data["serial"], data["pon"], data["onu_id"]
         if type(onu_id) is not int or not all(isinstance(v, str) for v in (serial, pon)):
             raise ValueError("Informe serial, porta e ONU ID.")
         if olt["status"] != "online":
@@ -107,11 +111,63 @@ class Replacement:
         if not any(o["serial"] == serial and o["pon"] == pon and o["onu_id"] == onu_id and o.get("present", True)
                    for o in snapshot["onus"]):
             raise Conflict("Serial, porta e ONU ID não correspondem ao inventário.")
+        return olt, serial, pon, onu_id, {p["pon"] for p in snapshot["ports"]}
+
+    def start_prepare(self, user, data):
+        olt, serial, pon, onu_id, ports = self._request(data)
+        oid, actor = olt["id"], user["username"]
+        with self.db.transaction(write=True) as tx:
+            tx.lock("provision")
+            self._expire(tx)
+            mine = tx.one("SELECT op_id FROM maint_ops WHERE olt_id=? AND serial=? AND pon=? AND onu_id=? "
+                          "AND actor=? AND state='preview'", oid, serial, pon, onu_id, actor)
+        if mine:  # repetir o pedido mostra a prévia que já existe
+            return self.jobs.finished("backup", oid, mine["op_id"])
+        self._free_to_prepare(oid, serial, pon, onu_id)
+
+        def work(job):
+            return self.prepare(user, data, job)["op_id"]
+        view = self.jobs.start("backup", oid, ("backup", serial, pon, onu_id, actor), work)
+        self.db.audit(actor, "maintenance.read_started", f"{oid} {pon}:{onu_id} backup")
+        return view
+
+    @contextmanager
+    def _tracked(self, olt, job, total):
+        """Leitor que informa em que ponto está. Sem tarefa (testes), é o leitor comum."""
+        if job:
+            self.jobs.wait_turn(job)
+        with self.provisioning._reader(olt) as reader:
+            if not job:
+                yield reader
+                return
+            self.jobs.update(job, total=total, step="Conectando à OLT")
+            original = reader.read
+
+            def read(command):
+                if command == "show running-config":
+                    step = "Lendo a configuração completa da OLT (parte mais demorada)"
+                elif "gpon-olt_" in command:
+                    step = "Conferindo as portas GPON"
+                else:
+                    step = "Lendo a ONU selecionada"
+                self.jobs.update(job, step=step)
+                result = original(command)
+                self.jobs.update(job, done=job["done"] + 1)
+                return result
+            reader.read = read
+            try:
+                yield reader
+            finally:
+                reader.read = original
+
+    def prepare(self, user, data, job=None):
+        olt, serial, pon, onu_id, ports = self._request(data)
+        oid, actor = olt["id"], user["username"]
         self._free_to_prepare(oid, serial, pon, onu_id)
         started = time.monotonic()
         try:
-            with self.provisioning._reader(olt) as reader:
-                backup = replacer.capture(reader, pon, onu_id, serial, {p["pon"] for p in snapshot["ports"]})
+            with self._tracked(olt, job, len(ports) + 5) as reader:
+                backup = replacer.capture(reader, pon, onu_id, serial, ports)
         except writer.Refused as error:
             self.db.audit(actor, "maintenance.rejected", f"{oid} {pon}:{onu_id}")
             raise Conflict(str(error)) from None
@@ -155,8 +211,8 @@ class Replacement:
         self._event(op_id, user["username"], "cancelamento", "cancelada")
         return self.get(op_id)
 
-    def approve(self, user, data, ip):
-        """Confirma a desautorização (prévia) ou a retomada da restauração (falha)."""
+    def _authorize(self, user, data, ip):
+        """Tudo o que depende da pessoa, incluindo a senha, antes de qualquer leitura."""
         op = self._load(data["op_id"])
         actor, state = user["username"], op["state"]
         if state not in ("preview", "partial", "uncertain"):
@@ -169,11 +225,16 @@ class Replacement:
         if not self.service.auth.confirm(actor, data["password"], ip):
             self.db.audit(actor, "maintenance.password_refused", op["olt_id"])
             raise Conflict("Senha não confirmada.")
+        return op
+
+    def _confirm(self, user, op, job=None):
+        actor, state = user["username"], op["state"]
         olt = self.service.lookup(op["olt_id"])
         if state == "preview":
             try:
-                with self.provisioning._reader(olt) as reader:
-                    current = replacer.capture(reader, op["pon"], op["onu_id"], op["serial"], self._ports(olt["id"]))
+                ports = self._ports(olt["id"])
+                with self._tracked(olt, job, len(ports) + 5) as reader:
+                    current = replacer.capture(reader, op["pon"], op["onu_id"], op["serial"], ports)
                 if replacer.digest(current) != op["commands_hash"]:
                     raise writer.Refused("A configuração mudou depois do backup. Gere uma nova prévia.")
             except writer.Refused as error:
@@ -186,6 +247,15 @@ class Replacement:
         self._event(op["op_id"], actor, "confirmação administrativa",
                     "confirmada" if new == "approved" else "retomada confirmada")
         return self.get(op["op_id"])
+
+    def approve(self, user, data, ip):
+        """Confirma a desautorização (prévia) ou a retomada da restauração (falha)."""
+        return self._confirm(user, self._authorize(user, data, ip))
+
+    def start_approve(self, user, data, ip):
+        op = self._authorize(user, data, ip)
+        return self.jobs.start("confirm", op["olt_id"], ("confirm", op["op_id"], user["username"]),
+                               lambda job: self._confirm(user, op, job)["op_id"])
 
     def release(self, op_id, serial, actor="cli"):
         """Liberação de uso único para um equipamento. Criada no servidor, nunca pela API web."""
@@ -253,14 +323,24 @@ class Replacement:
         self.db.audit(actor, "maintenance." + final, f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]}')
         return self.get(op_id)
 
-    def check(self, user, op_id):
+    def _checkable(self, op_id):
         op = self._load(op_id)
         if op["state"] not in ("completed", "partial", "uncertain"):
             raise Conflict("Só há o que verificar depois de uma execução.")
+        return op
+
+    def start_check(self, user, op_id):
+        op = self._checkable(op_id)
+        return self.jobs.start("check", op["olt_id"], ("check", op_id, user["username"]),
+                               lambda job: self.check(user, op_id, job)["op_id"])
+
+    def check(self, user, op_id, job=None):
+        op = self._checkable(op_id)
         olt = self.service.lookup(op["olt_id"])
-        with self.provisioning._reader(olt) as reader:
+        ports = self._ports(olt["id"])
+        with self._tracked(olt, job, len(ports) + 2) as reader:
             try:
-                now = replacer.observe(reader, op["backup"], self._ports(olt["id"]))
+                now = replacer.observe(reader, op["backup"], ports)
             except Exception:
                 raise Conflict("Leitura incompleta. Repita a consulta.") from None
         self._result(op_id, "reconciliation", dict(situation=now["situation"], at=now_iso()))

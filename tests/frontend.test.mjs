@@ -277,9 +277,18 @@ test('reprovisionamento: só admin, conteúdo escapado e sem execução em produ
 
 test('rotas que leem a OLT não desistem antes do servidor', async () => {
   const { OLT_READS, timeoutFor } = await import('../frontend/ui.js')
-  for (const route of ['replace_prepare','replace_approve','replace_check','approve','check','discover']) {
+  for (const route of ['approve','check','discover']) {
     assert.ok(OLT_READS.includes(route), route)
     assert.ok(timeoutFor(route) > 300000, route + ' precisa cobrir a espera da trava de sessão')
   }
   assert.equal(timeoutFor('overview'), 20000)
+})
+
+test('progresso da leitura em segundo plano', async () => {
+  const { jobView } = await import('../frontend/maintenance.js')
+  const running = jobView({job_id:'a', kind:'backup', state:'running', step:'Conferindo as portas GPON', done:4, total:22, seconds:7}).markup
+  assert.match(running, /<progress max="22" value="4"/)
+  assert.match(running, /4 de 22 · 7 s/)
+  assert.match(jobView({state:'failed', error:'<b>x</b>'}).markup, /&lt;b&gt;/)
+  assert.equal(jobView({state:'done'}), null)
 })

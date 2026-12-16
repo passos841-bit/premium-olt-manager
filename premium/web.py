@@ -1,4 +1,5 @@
 """Production FastAPI transport. Run a single worker on the private listener."""
+import hashlib
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -26,11 +27,15 @@ def application(service):
                   docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     api = Api(service)
+    # Muda quando o frontend é publicado: abas abertas descobrem que ficaram para trás.
+    build = hashlib.sha256(b"".join(p.read_bytes() for p in sorted((settings.ROOT / "frontend").glob("*.*")))
+                           ).hexdigest()[:16]
 
     @app.middleware("http")
     async def protection(request, call_next):
         response = await call_next(request)
         response.headers.update({
+            "X-Panel-Build": build,
             "Content-Security-Policy": "default-src 'self'; style-src 'self'; "
                                        "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             "Cache-Control": "no-store",

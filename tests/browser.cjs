@@ -104,13 +104,25 @@ async function test() {
     await form.locator('[name=serial]').fill('TEST00000007')
     await form.locator('[name=pon]').fill('1/8/2')
     await form.locator('[name=onu_id]').fill('7')
-    // Na C300 real a leitura passa dos 20 s: atrasar a resposta além disso.
-    await page.route('**/api/replace_prepare', async route => { await delay(22000); await route.continue() })
+    // Na C300 real a leitura passa dos 20 s: a tarefa fica "em andamento" além disso.
+    const slow = Date.now()+23000
+    await page.route('**/api/replacement_job?*', async route => {
+      const response = await route.fetch(), job = await response.json()
+      if (Date.now()<slow) Object.assign(job,{state:'running',step:'Conferindo as portas GPON',done:4,total:22})
+      await route.fulfill({response,json:job})
+    })
+    await page.route('**/api/replace_start', async route => {
+      const response = await route.fetch()
+      await route.fulfill({response,json:{...await response.json(),state:'running'}})
+    })
     await click('#replace-form button[type=submit]')
-    await page.getByRole('button',{name:'Lendo a OLT'}).waitFor()
-    await page.locator('#replace-approve-form').waitFor({timeout:40000})
+    await page.locator('#replace-job progress[value="4"]').waitFor()
+    assert.ok(await page.locator('#replace-form button[type=submit]').isDisabled(),'novo pedido bloqueado durante a leitura')
+    await page.screenshot({path:'artifacts/replace-progress.png'})
+    await page.locator('#replace-approve-form').waitFor({timeout:45000})
     assert.equal(await page.locator('#replace-form .error:not([hidden])').count(),0)
-    await page.unroute('**/api/replace_prepare')
+    await page.unroute('**/api/replacement_job?*')
+    await page.unroute('**/api/replace_start')
     assert.match(await page.locator('.replace').innerText(),/no onu 7/)
     await page.screenshot({path:'artifacts/replace-preview.png',fullPage:true})
     const confirm = page.locator('#replace-approve-form')

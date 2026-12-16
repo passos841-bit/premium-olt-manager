@@ -1,6 +1,6 @@
 import { html, icon, badge, date, empty, number } from './ui.js'
 import { admin } from './pages.js'
-/** @import { Replacement, ReplacementSummary } from './types' */
+/** @import { Replacement, ReplacementSummary, ReplaceJob } from './types' */
 
 const error = html`<p class="error" role="alert" hidden></p>`
 export const replaceStates = {
@@ -26,6 +26,7 @@ export function maintenance(data,user) {
       <label>Porta GPON<input name="pon" required autocomplete="off" placeholder="1/8/16" maxlength="11"></label>
       <label>ONU ID<input name="onu_id" required type="number" min="1" max="128"></label>
     </div>${error}<footer class="form-footer"><button type="submit" class="primary">${icon('eye',17)}Gerar backup e prévia</button></footer></form>
+    <div id="replace-job" role="status" aria-live="polite"></div>
     <div id="replacement"></div><div id="replacements">Carregando…</div></section>`
 }
 
@@ -71,6 +72,20 @@ export function replacementView(op) {
       <thead><tr>${['Quando','Quem','Passo','Resultado','Detalhe'].map(t=>html`<th>${t}</th>`)}</tr></thead>
       <tbody>${op.events.map(e=>html`<tr><td>${date(e.at)}</td><td>${e.actor}</td><td>${e.step}</td><td>${e.outcome}</td><td>${e.detail}</td></tr>`)}</tbody></table></div>
   </div>`
+}
+
+const jobKinds = { backup:'Gerando backup e prévia', confirm:'Conferindo na OLT antes de confirmar', check:'Conferindo a situação na OLT' }
+
+/** @param {ReplaceJob} job */
+export function jobView(job) {
+  if (!job) return null
+  if (job.state==='failed') return html`<p class="error" role="alert">${job.error}</p>`
+  if (job.state!=='running') return null
+  return html`<div class="info job"><strong>${jobKinds[job.kind] ?? 'Lendo a OLT'}</strong>
+    ${job.total ? html`<progress max="${job.total}" value="${job.done}" aria-label="Progresso da leitura"></progress>`
+      : html`<progress aria-label="Progresso da leitura"></progress>`}
+    <span>${job.step}${job.total ? ` · ${job.done} de ${job.total}` : ''} · ${job.seconds} s</span>
+    <small>A leitura continua no servidor. Não é preciso repetir o pedido, mesmo que a página seja recarregada.</small></div>`
 }
 
 /** @param {ReplacementSummary[]} items */

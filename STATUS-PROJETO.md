@@ -259,3 +259,17 @@ Publicado no painel. READ_ONLY=true. Nenhuma desautorização ou autorização r
 **Verificação.** Navegador contra a AMARO real, em instância temporária (mesmo código, banco em memória, conta descartável): antes, erro aos 20,1 s com o servidor terminando aos 34,2 s; depois, prévia na tela aos 34,3 s e cancelada. Somente `show`. Laboratório: browser.cjs atrasa a resposta em 22 s. 182 Python, 15 frontend.
 
 **Limite conhecido.** A leitura continua síncrona; se a conexão cair, reabrir a lista mostra o resultado. A confirmação repete a leitura (~34 s).
+
+## Leitura assíncrona do reprovisionamento • 16/12/2026
+
+**Relato.** O erro continuava em produção após a correção anterior.
+
+**Evidências.** Os arquivos servidos pelo contêiner eram idênticos aos do repositório, com no-store. A auditoria mostra login às 02:27:34 UTC e prévia criada com sucesso às 02:28:42. A prévia "22:53:16 (Brasília), Expirada" é a antiga, de 01:53:16 UTC.
+
+**Causa provável (não comprovada; não há log de acesso).** Aba aberta antes da publicação: novo login não recarrega o JavaScript, que mantinha o limite de 20 s e não atualizava a lista após a falha.
+
+**Correção.** Backup, confirmação e conferência viram tarefa em memória (premium/jobs.py) consultada a cada segundo; pedido igual reaproveita a tarefa ou a prévia existente; espera a coleta automática em vez de recusar; senha conferida antes. Versão do frontend em X-Panel-Build. Rotas antigas respondem 409 pedindo recarga e gravam panel.outdated_client. "Autorizar" e "Buscar agora" continuam síncronos com prazo de 360 s. Reiniciar o painel descarta a tarefa (só leitura).
+
+**Validação.** Contêiner de produção: arquivos idênticos, 401 sem sessão, READ_ONLY true. Navegador contra a AMARO real em instância temporária no mesmo contêiner: resposta inicial em 0,0 s, progresso de 0 a 21, página recarregada no meio com progresso retomado, prévia aos 34,7 s, pedido repetido sem nova leitura, aba antiga orientada, recarga automática no login, prévia cancelada, zero erros. 186 testes Python (43 PostgreSQL ignorados), 6 da tarefa e do fluxo no PostgreSQL isolado, 16 frontend, browser.cjs com leitura de 23 s.
+
+**Pendente.** O clique do administrador no painel de produção com a conta real (a senha é só dele). Conferir depois na auditoria: maintenance.read_started seguido de maintenance.preview.

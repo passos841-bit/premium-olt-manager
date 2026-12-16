@@ -37,10 +37,15 @@ ROUTES = {
     ("POST", "attest"): "Registrar conferência humana de internet",
     ("GET", "replacements"): "Reprovisionamentos individuais",
     ("GET", "replacement"): "Backup, prévia e auditoria de um reprovisionamento",
-    ("POST", "replace_prepare"): "Gerar backup e prévia (leitura)",
-    ("POST", "replace_approve"): "Confirmar desautorização ou retomada",
+    ("POST", "replace_start"): "Gerar backup e prévia em segundo plano (leitura)",
+    ("POST", "replace_confirm"): "Confirmar desautorização ou retomada",
+    ("GET", "replacement_job"): "Progresso de uma leitura em segundo plano",
+    ("GET", "replacement_jobs"): "Leituras em andamento",
+    ("POST", "replace_prepare"): "Obsoleta: orienta recarregar a página",
+    ("POST", "replace_approve"): "Obsoleta: orienta recarregar a página",
     ("POST", "replace_run"): "Executar no simulador com liberação temporária",
-    ("POST", "replace_check"): "Conferir a situação por leitura",
+    ("POST", "replace_verify"): "Conferir a situação por leitura",
+    ("POST", "replace_check"): "Obsoleta: orienta recarregar a página",
     ("POST", "replace_cancel"): "Cancelar o que não foi executado",
     ("POST", "replace_resolve"): "Encerrar pendência conferida"
 }
@@ -168,18 +173,27 @@ class Api:
         if route == "replacements":
             fields(data, ())
             return flow.listing()
-        if route == "replace_prepare":
+        if route in ("replace_prepare", "replace_approve", "replace_check"):
+            self.service.db.audit(user["username"], "panel.outdated_client", route)
+            raise Conflict("O painel foi atualizado. Recarregue a página (Ctrl+F5) e tente novamente.")
+        if route == "replacement_jobs":
+            fields(data, ())
+            return flow.jobs.active()
+        if route == "replacement_job":
+            fields(data, ["job_id"])
+            return flow.jobs.get(data["job_id"])
+        if route == "replace_start":
             fields(data, ["olt_id", "serial", "pon", "onu_id"])
-            return flow.prepare(user, data)
-        if route == "replace_approve":
+            return flow.start_prepare(user, data)
+        if route == "replace_confirm":
             fields(data, ["op_id", "serial", "onu_id", "commands_hash", "password", "accept_outage"])
-            return flow.approve(user, data, ip)
+            return flow.start_approve(user, data, ip)
         if route == "replace_resolve":
             fields(data, ["op_id", "note"])
             return flow.resolve(user, data["op_id"], data["note"])
         fields(data, ["op_id"])
         action = {"replacement": flow.get, "replace_run": lambda i: flow.execute(user, i),
-                  "replace_check": lambda i: flow.check(user, i),
+                  "replace_verify": lambda i: flow.start_check(user, i),
                   "replace_cancel": lambda i: flow.cancel(user, i)}[route]
         return action(data["op_id"])
 
