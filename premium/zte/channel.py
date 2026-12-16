@@ -22,7 +22,9 @@ from . import driver, writer
 _SERVICE = re.compile(r"(name|description|tcont|gemport|service-port|service|switchport-bind|flow|"
                       r"vlan-filter-mode|vlan-filter) .+")
 
-_PROMPT = re.compile(r"(?m)^ZXAN(?:\([a-z0-9_-]+\))?#[ \t]*\Z")
+# Só delimita o fim de uma resposta. Aceitar é outra coisa: o prompt tem de ser exatamente o esperado
+# para o comando e para a ONU liberada.
+_PROMPT = re.compile(r"(?m)^ZXAN(?:\([^()\r\n]{1,60}\))?#[ \t]*\Z")
 
 
 class Closed(RuntimeError):
@@ -53,6 +55,7 @@ class ControlledChannel(driver._Session):
         self.sent = []
         self.broken = False
         self._context = None  # None, "config", "port" (porta do alvo) ou "onu" (a própria ONU)
+        self._prompt = "ZXAN#"
 
     def _next_context(self, command):
         """Segunda conferência, independente da prévia: onde cada comando pode ser dado.
@@ -111,9 +114,14 @@ class ControlledChannel(driver._Session):
             self.sent.append(command)  # antes do envio: a partir daqui pode ter sido aplicado
             self.commands += 1
             self._term.sendline(command)
-            answer = self._answer(command)
-            self._context = context
-            return answer
+            output, prompt = self._answer(command)
+            expected = writer.expected_prompt(command, self.grant.pon, self.grant.onu_id, self._prompt)
+            if prompt != expected:
+                # A resposta volta para ser registrada, mas nada mais sai por esta sessão.
+                self.broken = True
+                self.close()
+            self._context, self._prompt = context, prompt
+            return output, prompt
         except BaseException:
             self.broken = True
             self.close()

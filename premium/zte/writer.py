@@ -11,7 +11,8 @@ from .simulator import SimulatedChannel
 
 _FORBIDDEN = re.compile(r"(?i)^\s*(no|write|reboot|reset|restore|erase|delete|clear|copy|format|shutdown|"
                         r"undo|remove|load|save)\b")
-_CONFIG, _IF, _MNG, _PRIV = "ZXAN(config)#", "ZXAN(config-if)#", "ZXAN(gpon-onu-mng)#", "ZXAN#"
+# Prompts observados na C300 AMARO em 16/12/2026. O de OMCI traz a porta e o ID da ONU.
+_CONFIG, _IF, _PRIV = "ZXAN(config)#", "ZXAN(config-if)#", "ZXAN#"
 
 
 class Refused(RuntimeError):
@@ -88,22 +89,24 @@ def _accepted(command, output):
     return text in ("", "[Successful]") or bool(command == "configure terminal" and _BANNER.fullmatch(text))
 
 
+def expected_prompt(command, pon, onu_id, previous):
+    """O único prompt aceito depois de `command`, para a ONU dada."""
+    if command in ("configure terminal", "exit"):
+        return _CONFIG
+    if command.startswith("interface "):
+        return _IF
+    if command.startswith("pon-onu-mng "):
+        return f"ZXAN(gpon-onu-mng {pon}:{onu_id})#"
+    if command == "end":
+        return _PRIV
+    return previous
+
+
 def _send(channel, plan, commands, offset, record, check=guard):
     mode = _PRIV
     for i, command in enumerate(commands, offset):
         check(command, plan)
-        if command == "configure terminal":
-            expected = _CONFIG
-        elif command.startswith("interface "):
-            expected = _IF
-        elif command.startswith("pon-onu-mng "):
-            expected = _MNG
-        elif command == "exit":
-            expected = _CONFIG
-        elif command == "end":
-            expected = _PRIV
-        else:
-            expected = mode
+        expected = expected_prompt(command, plan["pon"], plan["onu_id"], mode)
         record(f"comando {i}", "enviando", command.split()[0])
         try:
             output, prompt = channel.send(command)

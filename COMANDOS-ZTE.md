@@ -123,3 +123,18 @@ Ciclo de estado (estrutura e estados): 43 comandos, ≈27 s. Ciclo óptico (esta
 ## Observado na C300 AMARO (16/12/2026)
 
 `configure terminal` em `ZXAN#` responde `%Info 20272: Enter configuration commands, one per line. End with CTRL/Z.` e passa ao prompt `ZXAN(config)#`.
+
+Transcrição do administrador (16/12/2026), somente entrada e saída de contextos:
+
+```
+ZXAN#configure terminal
+%Info 20272: Enter configuration commands, one per line. End with CTRL/Z.
+ZXAN(config)#interface gpon-olt_1/8/16
+ZXAN(config-if)#exit
+ZXAN(config)#interface gpon-onu_1/8/16:7
+ZXAN(config-if)#exit
+ZXAN(config)#pon-onu-mng gpon-onu_1/8/16:7
+ZXAN(gpon-onu-mng 1/8/16:7)#exit
+ZXAN(config)#end
+ZXAN#
+```

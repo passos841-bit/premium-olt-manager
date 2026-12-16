@@ -357,3 +357,17 @@ READ_ONLY=true. Escrita não ativada; nenhuma desautorização. Aguarda confirma
 **Correção.** Aceito exatamente o texto observado, só em `configure terminal`. Simulador e CLI de mentira respondem como a C300; com o padrão antigo a suíte reproduz a falha. 224 testes Python (47 PostgreSQL ignorados; PostgreSQL não repetido, a mudança não toca o banco). Publicado em READ_ONLY=true. Nenhuma nova execução.
 
 **Risco restante.** Respostas dos comandos 2 a 24 nunca foram observadas. Uma mensagem inesperada depois de `no onu` deixaria a copa.1 removida, e a retomada passaria pelos mesmos comandos. Recomendado antes de repetir: percurso manual sem alteração (ROTEIRO-TESTE-COPA1.md) e acesso manual pronto.
+
+## Prompts reais da C300 e preparação da segunda tentativa • 16/12/2026
+
+**Informado pelo administrador.** Transcrição manual dos contextos (COMANDOS-ZTE.md). Revelou que o prompt OMCI é `ZXAN(gpon-onu-mng 1/8/16:7)#`; o código esperava `ZXAN(gpon-onu-mng)#` e o leitor do canal nem delimitaria a resposta. A segunda tentativa teria parado depois do `no onu`, com a copa.1 removida.
+
+**Correção.** Prompt esperado calculado com porta e ID da ONU liberada; o canal se fecha em qualquer prompt diferente; o delimitador aceita o formato real, a aceitação continua exata. Simulador fiel. Restrição à copa.1 inalterada. READ_ONLY=true.
+
+**Evidências.** 229 testes Python (47 PostgreSQL ignorados; a mudança não toca o banco). Transcrição lida inteira e fragmentada; 9 prompts errados em cada um dos 8 passos interrompem; com o código anterior o fluxo simulado termina `uncertain`. Publicado; write-status 0 de 279. Nenhuma escrita na OLT por esta fase.
+
+**Leitura 18:41 UTC.** Backup do banco 20261216T184147. copa.1 working -17,47 dBm, igual ao backup; 24 comandos iguais; configuração igual à da Fase 24; 279 cadastros; sem pendentes nem operações. Estados: 229 working, 31 DyingGasp, 19 LOS. A diferença é 1/8/3:30 (working → DyingGasp), sem mudança de configuração. backups/fase26/.
+
+**Ainda não observado.** Respostas de `no onu`, cadastro, linhas de serviço e linha de ONU pendente.
+
+**Próximo.** Decisão do administrador: tentar pelo painel com acesso manual pronto, ou antes capturar as respostas restantes à mão. Sem execução automática.

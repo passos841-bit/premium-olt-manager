@@ -84,3 +84,7 @@
 ## 0.7.1 • 16/12/2026
 
 - Corrigido: reconhecida a resposta real da C300 a `configure terminal` (`%Info 20272 … CTRL/Z.`).
+
+## 0.7.2 • 16/12/2026
+
+- Corrigido o prompt do contexto OMCI da C300 (`ZXAN(gpon-onu-mng P/S/P:ID)#`); o canal se fecha em prompt inesperado.

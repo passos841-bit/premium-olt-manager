@@ -1,6 +1,7 @@
 """Canal de escrita controlada contra uma C300 de mentira em PTY. Nunca há rede nem SSH."""
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -420,6 +421,23 @@ class Wire(TestCase):
             done = self.replace()
         self.assertEqual((done["state"], self.fake_state()["received"]), ("failed", ["configure terminal"]))
 
+    def test_omci_prompt_of_another_onu_stops_the_reprovisioning(self):
+        answer = channel.ControlledChannel._answer
+        for wrong in ("ZXAN(gpon-onu-mng)#", "ZXAN(gpon-onu-mng 1/8/2:8)#"):
+            with self.subTest(prompt=wrong):
+                self.setUp()
+
+                def other(line, command):
+                    output, prompt = answer(line, command)
+                    return output, wrong if command.startswith("pon-onu-mng ") else prompt
+
+                with mock.patch.object(channel.ControlledChannel, "_answer", other):
+                    done = self.replace()
+                self.assertEqual(done["state"], "partial", done["result"])
+                self.assertTrue(self.fake_state()["received"][-1].startswith("pon-onu-mng "))
+                restored = self.replace(self.confirm(self.svc.replacement.get(done["op_id"])))
+                self.assertEqual(restored["state"], "completed", restored["result"])
+
     def test_unexpected_answer_is_kept_for_diagnosis(self):
         self.set(faults={8: "error"})
         done = self.replace()
@@ -491,6 +509,104 @@ class Wire(TestCase):
             self.svc.release(other["op_id"], other["serial"])
         with self.assertRaisesRegex(Conflict, "Sem liberação"):
             self.svc.replacement.execute(ADMIN, op["op_id"])
+
+
+# Transcrição feita pelo administrador na C300 AMARO em 16/12/2026, sem alterações.
+TRANSCRIPT = """ZXAN#configure terminal
+%Info 20272: Enter configuration commands, one per line. End with CTRL/Z.
+ZXAN(config)#interface gpon-olt_1/8/16
+ZXAN(config-if)#exit
+ZXAN(config)#interface gpon-onu_1/8/16:7
+ZXAN(config-if)#exit
+ZXAN(config)#pon-onu-mng gpon-onu_1/8/16:7
+ZXAN(gpon-onu-mng 1/8/16:7)#exit
+ZXAN(config)#end
+ZXAN#"""
+MNG = "ZXAN(gpon-onu-mng 1/8/16:7)#"
+
+
+def exchanges():
+    """(comando, saída, prompt seguinte) extraídos da transcrição."""
+    found, lines = [], TRANSCRIPT.split("\n")
+    for i, line in enumerate(lines):
+        match = re.fullmatch(r"(ZXAN(?:\([^)]*\))?#)(.+)", line)
+        if match:
+            output = []
+            for after in lines[i + 1:]:
+                if after.startswith("ZXAN"):
+                    found.append((match[2], "\n".join(output), re.match(r"ZXAN(?:\([^)]*\))?#", after)[0]))
+                    break
+                output.append(after)
+    return found
+
+
+class RealTranscript(TestCase):
+    GRANT = ("amaro", "MSTC0000A001", "1/8/16", 7)
+
+    def line(self, answers, size=None):
+        """Canal real lendo os bytes dados, sem rede. `size` fragmenta a leitura."""
+        commands = frozenset(c for c, _, _ in exchanges()) | {"end", "name copa.1"}
+        with mock.patch.dict(os.environ, opened(*self.GRANT)):
+            line = channel.ControlledChannel(dict(timeout=2), "a", "b", channel.Grant(*self.GRANT, commands))
+        chunks = []
+        for command, output, prompt in answers:
+            raw = f"{command}\r\n" + (f"{output}\r\n" if output else "") + prompt
+            step = size or len(raw)
+            chunks += [raw[i:i + step] for i in range(0, len(raw), step)]
+        line._term = mock.Mock()
+        line._term.read_nonblocking.side_effect = chunks
+        return line
+
+    def test_transcript_has_every_transition(self):
+        self.assertEqual([p for _, _, p in exchanges()], [
+            "ZXAN(config)#", "ZXAN(config-if)#", "ZXAN(config)#", "ZXAN(config-if)#", "ZXAN(config)#",
+            MNG, "ZXAN(config)#", "ZXAN#"])
+
+    def test_parser_reads_the_transcript_whole_or_in_pieces(self):
+        for size in (None, 1, 7, 23):
+            with self.subTest(size=size), mock.patch.dict(os.environ, opened(*self.GRANT)), \
+                    mock.patch("premium.zte.channel.time", NO_PACE):
+                line = self.line(exchanges(), size)
+                mode = "ZXAN#"
+                for command, output, prompt in exchanges():
+                    self.assertEqual(line.send(command), (output, prompt))
+                    mode = writer.expected_prompt(command, "1/8/16", 7, mode)
+                    self.assertEqual(prompt, mode, command)
+                    self.assertTrue(writer._accepted(command, output), command)
+                    self.assertFalse(line.broken)
+
+    def test_any_other_prompt_stops_the_session_at_that_step(self):
+        wrong = ("ZXAN(gpon-onu-mng)#", "ZXAN(gpon-onu-mng 1/8/16:4)#", "ZXAN(gpon-onu-mng 1/8/2:7)#",
+                 "ZXAN(gpon-onu-mng1/8/16:7)#", "ZXAN(gpon-onu-mng 1/8/16:70)#", "ZXAN(config-if)#",
+                 "ZXAN(config)#", "ZXAN#", "ZXAN(inesperado)#")
+        real = exchanges()
+        for step, (_, _, right) in enumerate(real):
+            for prompt in wrong:
+                if prompt == right:
+                    continue
+                with self.subTest(step=step, prompt=prompt), mock.patch.dict(os.environ, opened(*self.GRANT)), \
+                        mock.patch("premium.zte.channel.time", NO_PACE):
+                    answers = real[:step] + [(real[step][0], real[step][1], prompt)]
+                    line, sent = self.line(answers), []
+                    notes = []
+                    plan = dict(pon="1/8/16", onu_id=7)
+                    with self.assertRaises(writer.Aborted):
+                        writer._send(line, plan, [c for c, _, _ in real], 1, lambda *a: notes.append(a),
+                                     check=lambda c, p: None)
+                    self.assertEqual(line.sent, [c for c, _, _ in real[:step + 1]])
+                    self.assertTrue(line.broken)
+                    self.assertIn(repr(prompt), notes[-1][2])
+                    with self.assertRaisesRegex(channel.Closed, "interrompida"):
+                        line.send("end")
+
+    def test_unreadable_prompt_times_out_without_further_commands(self):
+        with mock.patch.dict(os.environ, opened(*self.GRANT)), mock.patch("premium.zte.channel.time", NO_PACE):
+            line = self.line([("configure terminal", "", "OUTRA>")])
+            line._term.read_nonblocking.side_effect = [
+                "configure terminal\r\nOUTRA>", pexpect.TIMEOUT("fim")]
+            with self.assertRaises(pexpect.TIMEOUT):
+                line.send("configure terminal")
+            self.assertEqual((line.broken, line.sent), (True, ["configure terminal"]))
 
 
 class Fingerprint(TestCase):

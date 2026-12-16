@@ -81,3 +81,5 @@ Descoberta ausente ou em outra porta interrompe e a retomada restaura; mudança 
 Alvo real fixo, ambiente não troca o alvo, prazo obrigatório/limitado/vencido, contexto de comandos, 278 outros recusados, liberação recusada a outros, limpeza na subida.
 
 Resposta real a `configure terminal` reproduzida no simulador; variações e outros comandos continuam recusados.
+
+Transcrição real da C300 (inteira e fragmentada), todas as transições e prompts errados em cada passo.

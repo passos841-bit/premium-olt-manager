@@ -1,6 +1,6 @@
 # Roteiro do primeiro teste real • copa.1
 
-**Situação:** primeira tentativa em 16/12/2026 recusada no comando 1, sem alteração. Nova execução NÃO autorizada.
+**Situação:** primeira tentativa em 16/12/2026 recusada no comando 1, sem alteração. Segunda tentativa preparada (prompts reais conferidos às 18:41 UTC) e NÃO autorizada.
 
 **Informado pelo administrador em 16/12/2026:** a copa.1 foi reservada para os testes reais; a conexão dela pode ser interrompida. Isso escolhe o alvo, mas não autoriza executar.
 
@@ -28,19 +28,22 @@ O teste desautoriza, redescobre e reautoriza a mesma ONU. As outras 278 têm de 
 9. Sem alarmes na porta 1/8/16 e nenhuma ONU pendente em `show gpon onu uncfg`.
 10. Comandos de ativação e desativação (abaixo) à mão.
 
-## Antes de repetir: observar as respostas sem alterar nada
-A primeira tentativa (16/12, 15:09 de Brasília) parou no comando 1 sem alterar a ONU. Só a resposta desse comando é conhecida. No terminal da OLT, digitar exatamente, nesta ordem, e copiar o que aparecer (não contém senhas):
-```
-configure terminal
-interface gpon-olt_1/8/16
-exit
-interface gpon-onu_1/8/16:7
-exit
-pon-onu-mng gpon-onu_1/8/16:7
-exit
-end
-```
-São somente entradas e saídas de contexto. Não digitar nenhuma outra linha dentro deles. Isso não revela as respostas de `no onu`, do cadastro nem das linhas de serviço.
+## Segunda tentativa: o que já foi observado na C300 e o que falta
+
+| Comando | Resposta | Situação |
+|---|---|---|
+| `configure terminal` | `%Info 20272: … CTRL/Z.`, `ZXAN(config)#` | Observado |
+| `interface gpon-olt_1/8/16` / `gpon-onu_1/8/16:7` | sem texto, `ZXAN(config-if)#` | Observado |
+| `pon-onu-mng gpon-onu_1/8/16:7` | sem texto, `ZXAN(gpon-onu-mng 1/8/16:7)#` | Observado |
+| `exit`, `end` | sem texto, `ZXAN(config)#`, `ZXAN#` | Observado |
+| `no onu 7` e `onu 7 type … sn …` | suposto: vazio ou `[Successful]` | **Não observado** |
+| `name`, `description`, `tcont`, `gemport`, `service-port` | suposto: vazio ou `[Successful]` | **Não observado** |
+| `service`, `switchport-bind` | suposto: vazio ou `[Successful]` | **Não observado** |
+| `show gpon onu uncfg` com ONU pendente | formato tabular | **Não observado** |
+
+Qualquer diferença para o painel. Depois do `no onu`, isso deixa a copa.1 desautorizada, e a retomada pode parar no comando seguinte com outra mensagem. **Tenha o acesso manual aberto antes de clicar.**
+
+**Opção que elimina o desconhecido (decisão do administrador):** executar à mão, no terminal, o roteiro `backups/fase19/onu-MSTC0000A001.txt` (desautorizar, `show gpon onu uncfg`, restaurar) e copiar a transcrição. Interrompe a copa.1, é uma escrita real feita fora do painel e exige os mesmos cuidados (SmartOLT, sem `write`). Com a transcrição, o painel pode ser ajustado antes da sua execução.
 
 ## Ativar e desativar a escrita
 Preparado na Fase 23 e **nunca ativado em produção**. Somente o `panel` recebe a escrita; o alvo está fixo no código. Nada é gravado em arquivo: basta subir sem as variáveis para voltar a somente leitura.

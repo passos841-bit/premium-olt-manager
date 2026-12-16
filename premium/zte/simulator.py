@@ -133,7 +133,7 @@ class SimulatedChannel(SimulatedOLT):
         elif command.startswith("interface "):
             self._mode = "ZXAN(config-if)#"
         elif command.startswith("pon-onu-mng "):
-            self._mode = "ZXAN(gpon-onu-mng)#"
+            self._mode = f'ZXAN(gpon-onu-mng {command.split("_", 1)[1]})#'
         elif command == "end":
             self._mode = "ZXAN#"
         output = CONFIG_BANNER if command == "configure terminal" else ""
