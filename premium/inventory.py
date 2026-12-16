@@ -406,6 +406,16 @@ class Inventory:
             tx.execute("UPDATE onus SET seen=?,sample=? WHERE olt_id=? AND serial=?",
                        seen, _encode(sample), olt_id, serial)
 
+    def purge(self, olt_id, serial):
+        """Exclusão definitiva: a ONU deixa de ser conhecida e pode ser autorizada como nova."""
+        with self.db.transaction(write=True) as tx:
+            tx.lock("provision")
+            tx.lock("inventory")
+            tx.execute("DELETE FROM onus WHERE olt_id=? AND serial=?", olt_id, serial)
+            tx.execute("DELETE FROM reservations WHERE olt_id=? AND serial=?", olt_id, serial)
+            tx.execute("UPDATE provision_ops SET state='resolved',updated_at=? WHERE olt_id=? AND serial=? "
+                       "AND state='authorized'", now_iso(), olt_id, serial)
+
     def update_pending(self, olt_id, pending):
         """Resultado da busca avulsa: troca só as pendências, sem tocar em estados nem no rodízio."""
         with self.db.transaction(write=True) as tx:

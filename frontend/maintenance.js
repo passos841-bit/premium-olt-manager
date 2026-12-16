@@ -10,10 +10,10 @@ export const replaceStates = {
   cancelled:['Cancelada',''], expired:['Expirada',''], resolved:['Encerrada manualmente','']
 }
 const stateBadge = s => badge(replaceStates[s]?.[0] ?? s, replaceStates[s]?.[1] ?? '')
-export const kinds = { reprovision:'Reprovisionar', remove:'Desautorizar', restore:'Restaurar', rename:'Alterar nome',
+export const kinds = { reprovision:'Reprovisionar', remove:'Excluir ONU', restore:'Restaurar', rename:'Alterar nome',
   speed:'Alterar velocidade', reboot:'Reiniciar' }
 const effects = { reprovision:'A ONU é desautorizada, recadastrada e reconfigurada. O cliente fica sem conexão durante a operação.',
-  remove:'A ONU é retirada da OLT e o cliente fica sem conexão até ser restaurada. O backup fica guardado.',
+  remove:'Exclusão definitiva: o cadastro sai da OLT e do painel, sem backup e sem restauração. O cliente fica sem conexão até a ONU ser autorizada como nova.',
   restore:'A ONU é recadastrada no mesmo ID com a configuração do backup.',
   rename:'Altera apenas o cadastro. Não interrompe o cliente.',
   speed:'Troca os perfis de upload e download. Pode haver uma breve oscilação.',
@@ -25,7 +25,7 @@ export function maintenance(data,user) {
   if (!admin(user)) return null
   return html`<section class="card setup"><div class="section-head"><h2>Operações em ONUs autorizadas</h2>
       <a href="#onus">Pesquisar uma ONU</a></div>
-    <p class="sub">Para desautorizar, reprovisionar, alterar ou reiniciar, abra a ONU em “ONUs autorizadas”. ONUs desautorizadas voltam pelo botão Restaurar.</p>
+    <p class="sub">Para desautorizar, reprovisionar, alterar ou reiniciar, abra a ONU em “ONUs autorizadas”. A desautorização é uma exclusão definitiva: para voltar, autorize como ONU nova.</p>
     <div id="replacements">Carregando…</div></section>`
 }
 
@@ -34,7 +34,7 @@ export function onuActions(onu, user) {
   const button = (kind,label) => html`<button type="button" class="small" data-action="onu-act" data-kind="${kind}">${label}</button>`
   return html`<div class="onu-actions">${button('live','Consultar e sincronizar')}${button('rename','Alterar nome')}
     ${button('speed','Alterar velocidade')}${button('reboot','Reiniciar')}${button('reprovision','Reprovisionar')}
-    ${button('remove','Desautorizar')}</div>
+    ${button('remove','Desautorizar (excluir)')}</div>
   <div id="onu-panel"></div><div id="replace-job" role="status" aria-live="polite"></div><div id="replacement"></div>`
 }
 
@@ -64,19 +64,19 @@ export function replacementView(op) {
     {deprovision:'Desautorização',register:'Cadastro',service:'Serviço',change:'Comandos'}[phase]}</h4><pre class="${phase==='deprovision'?'danger':''}">${lines.join('\n')}</pre>`)
   return html`<div class="preview replace"><div class="section-head"><h3>${kinds[op.kind]} · ${b.name} · ${b.serial} · ${b.pon}:${b.onu_id}</h3>${stateBadge(op.state)}</div>
     <p class="info">${effects[op.kind]}</p>
-    <dl class="facts">${[['Modelo',b.model],['VLAN',`${b.vlan} (user ${b.user_vlan})`],['Upload',b.upload],['Download',b.download],
+    ${b.definitive ? null : html`<dl class="facts">${[['Modelo',b.model],['VLAN',`${b.vlan} (user ${b.user_vlan})`],['Upload',b.upload],['Download',b.download],
       ['Estado no backup',b.gpon_state],['Rx no backup',Number.isFinite(b.onu_rx)?`${number(b.onu_rx)} dBm`:'—']]
-      .map(([k,v])=>html`<div><small>${k}</small><strong>${v}</strong></div>`)}</dl>
+      .map(([k,v])=>html`<div><small>${k}</small><strong>${v}</strong></div>`)}</dl>`}
     ${op.result.message ? html`<p class="${op.state==='completed'?'info':'warnings'}">${op.result.message}</p>` : null}
-    <details><summary>Backup da configuração (${date(b.taken_at)}) e comandos</summary>
+    ${b.definitive ? html`<pre class="danger">${op.commands.deprovision.join('\n')}</pre>` : html`<details><summary>Backup da configuração (${date(b.taken_at)}) e comandos</summary>
       <pre>${[b.registration,`interface gpon-onu_${b.pon}:${b.onu_id}`,...b.interface.map(l=>' '+l),`pon-onu-mng gpon-onu_${b.pon}:${b.onu_id}`,...b.omci.map(l=>' '+l)].join('\n')}</pre>
-      ${steps}<p class="sub">Sem <code>write</code>. Outra ONU da porta mudando durante a operação interrompe tudo.</p></details>
+      ${steps}<p class="sub">Sem <code>write</code>. Outra ONU da porta mudando durante a operação interrompe tudo.</p></details>`}
     ${runnable ? op.executable ? html`<form id="replace-run-form" method="post" class="confirm">
       <h4>${open ? 'Retomar a operação (envia somente o que falta)' : 'Confirmar e executar'}</h4><div class="fields">
         <label>Digite o serial<input name="serial" required autocomplete="off" spellcheck="false"></label>
         <label>Sua senha do painel<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label></div>
       ${error}<footer class="form-footer">${open ? null : html`<button type="button" data-action="replace-cancel">Cancelar</button>`}
-        <button type="submit" class="primary">${icon('check',17)}${open?'Retomar':kinds[op.kind]}</button></footer></form>`
+        <button type="submit" class="primary">${icon('check',17)}${open?'Retomar':b.definitive?'Excluir definitivamente':kinds[op.kind]}</button></footer></form>`
       : html`<p class="info">${icon('lock',16)} Sistema em modo somente leitura.</p>` : null}
     ${done && op.state==='completed' ? html`<p class="info">GPON ${done.gpon_state}. Rx ${Number.isFinite(done.onu_rx)?`${number(done.onu_rx)} dBm`:'sem leitura'}.</p>` : null}
     ${op.result.preservation ? op.result.preservation.changed

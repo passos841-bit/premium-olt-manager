@@ -111,3 +111,9 @@
 - Backup individual reaproveitado quando igual à configuração atual.
 - Operações e consultas do administrador interrompem a coleta automática.
 - Barra de progresso real na execução.
+
+## 1.2.0 • 16/12/2026 — desautorização definitiva
+
+- Desautorizar exclui a ONU da OLT e do inventário, sem backup individual nem restauração; nunca fica pendente.
+- A lista de não autorizadas é atualizada em seguida e a ONU pode ser autorizada como nova.
+- Backups históricos e backup diário mantidos.

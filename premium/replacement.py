@@ -14,6 +14,7 @@ from .provisioning import OPEN as PROVISION_OPEN, Blocked, _NOTE, _OP
 from .zte import channel as controlled, parsers, replacer, writer
 
 TTL = 600
+PENDING_TRIES, PENDING_WAIT = 12, 5.0  # até 1 minuto
 OPEN = ("preview", "approved", "executing", "partial", "uncertain", "recovery")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.\-]{0,63}")
 _DESCRIPTION = re.compile(r"[A-Za-z0-9 _.\-]{1,128}")
@@ -79,7 +80,10 @@ class Replacement:
 
     def recover(self):
         with self.db.transaction(write=True) as tx:
-            tx.execute("UPDATE maint_ops SET state='uncertain',updated_at=? WHERE state='executing'", now_iso())
+            for row in tx.all("SELECT op_id,backup FROM maint_ops WHERE state='executing'"):
+                # exclusão interrompida não fica pendente: o administrador confere e repete
+                state = "failed" if json.loads(row["backup"]).get("definitive") else "uncertain"
+                tx.execute("UPDATE maint_ops SET state=?,updated_at=? WHERE op_id=?", state, now_iso(), row["op_id"])
 
     def listing(self):
         with self.db.transaction(write=True) as tx:
@@ -93,7 +97,7 @@ class Replacement:
             row.update(kind=replacer.kind_of(backup), name=backup.get("name"))
             key = (row["olt_id"], row["serial"])
             row["restorable"] = row["kind"] == "remove" and row["state"] in ("completed", "resolved") \
-                and key not in restored
+                and not backup.get("definitive") and key not in restored
             if row["state"] == "completed":
                 restored.add(key)  # qualquer conclusão posterior encerra a remoção anterior
             out.append(row)
@@ -205,11 +209,17 @@ class Replacement:
         try:
             with self._tracked(olt, job, 5) as reader:
                 if source:
+                    if source["backup"].get("definitive"):
+                        raise writer.Refused("Exclusão definitiva não tem backup. Autorize como ONU nova.")
                     backup = dict(source["backup"])
                     found = replacer.observe(reader, backup, ports, tolerate=True)["situation"]
                     if found not in ("removed", "registered_empty", "partial"):
                         raise writer.Refused("A posição não está livre para restaurar este backup "
                                              "(ONU já configurada, ou ID ocupado por outra).")
+                elif kind == "remove":
+                    backup = replacer.identity(reader, pon, onu_id, serial, ports)
+                    backup["name"] = next((o.get("name") for o in self.inventory.snapshot(oid)["onus"]
+                                           if o["serial"] == serial), None) or serial
                 else:
                     backup = replacer.capture(reader, pon, onu_id, serial, ports)
         except writer.Refused as error:
@@ -222,7 +232,7 @@ class Replacement:
         if kind == "reboot" and backup["gpon_state"] != "working":
             raise Conflict("A ONU não está working. O reinício por OMCI não chega até ela.")
         backup.update(kind=kind, params=params)
-        stored = source["backup"] if source else self._stored(oid, serial, backup)
+        stored = source["backup"] if source else None if kind == "remove" else self._stored(oid, serial, backup)
         backup["taken_at"] = stored["taken_at"] if stored else now_iso()
         op_id = uuid.uuid4().hex
         with self.db.transaction(write=True) as tx:
@@ -233,10 +243,14 @@ class Replacement:
                        op_id, oid, serial, pon, onu_id, "preview", json.dumps(backup), replacer.digest(backup),
                        actor, now_iso(), now_iso(), int(time.time()) + TTL)
             tx.audit(actor, "maintenance.preview", f"{oid} {pon}:{onu_id} {kind}")
-        self._event(op_id, actor, "backup da ONU",
-                    "reaproveitado: igual à configuração atual" if stored else "configuração individual salva",
-                    f'{len(backup["interface"]) + len(backup["omci"]) + 1} linhas, template {backup["template"]}, '
-                    f'leitura em {time.monotonic() - started:.0f} s')
+        if kind == "remove":
+            self._event(op_id, actor, "exclusão definitiva", "preparada",
+                        f'{backup["name"]} · {serial} · {pon}:{onu_id}; sem backup')
+        else:
+            self._event(op_id, actor, "backup da ONU",
+                        "reaproveitado: igual à configuração atual" if stored else "configuração individual salva",
+                        f'{len(backup["interface"]) + len(backup["omci"]) + 1} linhas, template {backup["template"]}, '
+                        f'leitura em {time.monotonic() - started:.0f} s')
         return self.get(op_id)
 
     def _stored(self, oid, serial, current):
@@ -385,9 +399,14 @@ class Replacement:
                     record("execução", "recusada sem novos envios", message)
             finally:
                 self._state(op_id, "executing", final)
+        if kind == "remove":
+            stored = final
+            final, message = self._conclude_removal(olt, op, final, message, record)
+            if final != stored:
+                self._state(op_id, stored, final)
         self._result(op_id, "message", message)
         self.db.audit(actor, "maintenance." + final, f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]} {kind}')
-        if final == "completed":
+        if final == "completed" and kind != "remove":
             self._reflect(op, kind, result)
             if kind == "restore":
                 self._close_authorization(op)
@@ -396,10 +415,48 @@ class Replacement:
                         self.service.scheduler.request(olt["id"], actor)
         return self.get(op_id)
 
+    def _conclude_removal(self, olt, op, final, message, record):
+        """Uma exclusão nunca fica pendente: termina concluída ou recusada, conforme o que a OLT mostra."""
+        if final in ("partial", "uncertain"):
+            try:
+                with self.provisioning._reader(olt) as reader:
+                    _, registered = parsers.port_config(
+                        reader.read(f'show running-config interface gpon-olt_{op["pon"]}'), op["pon"])
+                gone = all(sn != op["serial"] for _, sn in registered.values())
+            except Exception:
+                gone = None
+            if gone:
+                final = "completed"
+                message = f"ONU excluída. Aviso: {message}"
+            else:
+                final = "failed"
+                message += (" A ONU continua cadastrada; repita a exclusão." if gone is False else
+                            " Não foi possível confirmar. Confira a ONU e repita a exclusão se ela continuar lá.")
+        if final == "completed":
+            self.inventory.purge(op["olt_id"], op["serial"])
+            self._refresh_pending(olt, op["serial"], record)
+        return final, message
+
+    def _refresh_pending(self, olt, serial, record):
+        """A ONU excluída leva alguns segundos para aparecer como não autorizada."""
+        record("lista de não autorizadas", "atualizando")
+        try:
+            with self.provisioning._reader(olt) as reader:
+                for attempt in range(PENDING_TRIES):
+                    found = parsers.pending(reader.read("show gpon onu uncfg"))
+                    if any(r["serial"] == serial for r in found) or attempt + 1 == PENDING_TRIES:
+                        break
+                    time.sleep(0 if self.service.simulated else PENDING_WAIT)
+            self.inventory.update_pending(olt["id"], found)
+            record("lista de não autorizadas", "atualizada" if any(r["serial"] == serial for r in found)
+                   else "a ONU ainda não apareceu", "")
+        except Exception:
+            record("lista de não autorizadas", "não atualizada", "use Buscar agora")
+
     @staticmethod
     def _success(kind, backup, result):
         if kind == "remove":
-            return "ONU desautorizada. O backup fica guardado: use Restaurar para devolvê-la."
+            return "ONU excluída definitivamente. Para voltar, autorize como equipamento novo."
         done = {"rename": "Nome e descrição alterados.", "speed": "Velocidade alterada.",
                 "reboot": "ONU reiniciada."}.get(kind, "Configuração original restaurada.")
         if result["gpon_state"] != "working" and (kind == "reboot" or backup["gpon_state"] == "working"):
@@ -408,8 +465,6 @@ class Replacement:
 
     def _reflect(self, op, kind, result):
         """Atualiza o inventário local sem esperar a próxima coleta."""
-        if kind == "remove":
-            return self.inventory.patch(op["olt_id"], op["serial"], present=False)
         values = replacer.target(op["backup"])
         lines = "\n".join([f'interface gpon-onu_{op["pon"]}:{op["onu_id"]}', *values["interface"]])
         details = parsers.interface(lines, f'{op["pon"]}:{op["onu_id"]}')

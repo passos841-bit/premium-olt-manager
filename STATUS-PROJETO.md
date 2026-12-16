@@ -2,6 +2,7 @@
 
 - Painel escreve na OLT AMARO (`READ_ONLY=false`, `PREMIUM_WRITE_OLTS=amaro`, persistente). Desligar: `READ_ONLY=true docker compose up -d --no-deps panel`.
 - Operações iniciadas pelo administrador no navegador. Sem `write`.
+- Desautorizar = exclusão definitiva (16/12, pedido do administrador). Restaurar existe só para operações anteriores com backup e para autorização interrompida.
 - Desempenho (16/12 21:20 UTC): a operação lê só a porta e o ID escolhidos; backup individual em 5,7 s (antes 128 s na prévia). Sem leitura do running-config completo nem das outras portas; a prova de preservação é só da porta. Operação do administrador interrompe a coleta automática. copa.1 com o `switchport-bind` presente; d26ec6a3 encerrada pelo administrador.
 - Backup diário automático é do banco do painel (inclui os backups individuais), não da configuração da OLT.
 - **Não observado na C300:** pergunta do `reboot`; resposta a alteração de nome/velocidade; digitação das duas linhas `security-mgmt` (>80 colunas, 38 ONUs `flow`). Resposta inesperada interrompe e fica na auditoria; corrigir pontualmente.

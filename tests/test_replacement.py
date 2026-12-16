@@ -119,20 +119,44 @@ class Cases:
         self.assertEqual(self.flow.get(op["op_id"])["state"], "preview")
         self.assertEqual(self.channel.sent, [])
 
-    def test_remove_keeps_the_backup_and_restore_brings_the_onu_back(self):
-        original, neighbor = self.configuration(), self.neighbor()
-        done = self.run_op(op=self.prepare("remove"))
+    def test_removal_is_definitive_and_the_onu_can_be_authorized_as_new(self):
+        neighbor = self.neighbor()
+        self.channel.commands.clear()
+        op = self.prepare("remove")
+        self.assertEqual(len(self.channel.commands), 1)  # só o cadastro da porta, para validar serial e ID
+        self.assertEqual((op["backup"]["interface"], op["backup"]["omci"]), ([], []))
+        done = self.run_op(op=op)
         self.assertEqual(done["state"], "completed", done["result"])
         self.assertEqual(self.channel.sent, ["configure terminal", "interface gpon-olt_1/8/2", "no onu 7",
                                              "exit", "end"])
-        self.assertNotIn(7, [o["onu_id"] for o in self.svc.inventory.snapshot("amaro")["onus"]
-                             if o["pon"] == "1/8/2" and o["present"]])
-        self.assertTrue([x for x in self.flow.listing() if x["op_id"] == done["op_id"]][0]["restorable"])
-        back = self.run_op(op=self.prepare("restore", source=done["op_id"]))
-        self.assertEqual(back["state"], "completed", back["result"])
         self.assertEqual(self.neighbor(), neighbor)
-        self.assertEqual(sorted(self.configuration()), sorted(original))
+        snapshot = self.svc.inventory.snapshot("amaro")
+        self.assertNotIn(TARGET, [o["serial"] for o in snapshot["onus"]])
+        self.assertIn(TARGET, [p["serial"] for p in snapshot["pending"]])
         self.assertFalse(any(x["restorable"] for x in self.flow.listing()))
+        with self.assertRaisesRegex(Conflict, "não tem backup"):
+            self.prepare("restore", source=done["op_id"])
+        draft = self.svc.provisioning.draft(ADMIN, dict(base.plan(), pon="1/8/2", onu_id=7, serial=TARGET))
+        self.assertEqual(draft["state"], "preview")
+
+    def test_a_failed_removal_leaves_nothing_pending(self):
+        for fault, number, gone in (("disconnect", 1, False), ("error", 3, False), ("disconnect", 4, True)):
+            with self.subTest(fault=fault, number=number):
+                self.svc = self.make_service()
+                self.secret = {r: account(self.svc, r)["password"] for r in ("admin", "operator")}
+                self.lab()
+                op = self.prepare("remove")
+                original = self.svc.provisioning._reader
+
+                def fresh(olt, **kwargs):  # a conferência depois da falha abre outra sessão
+                    self.channel._lost = False
+                    return original(olt, **kwargs)
+
+                with mock.patch.object(self.svc.provisioning, "_reader", fresh):
+                    done = self.run_op({number: fault}, op=op)
+                self.assertEqual(done["state"], "completed" if gone else "failed", done["result"])
+                listed = [o["serial"] for o in self.svc.inventory.snapshot("amaro")["onus"]]
+                self.assertEqual(TARGET in listed, not gone)
 
     def test_rename_speed_and_reboot_touch_only_the_selected_onu(self):
         neighbor = self.neighbor()
@@ -155,16 +179,16 @@ class Cases:
 
     def test_only_the_selected_port_and_onu_are_read_and_the_backup_is_reused(self):
         self.channel.commands.clear()
-        first = self.prepare("remove")
+        first = self.prepare("reprovision")
         self.assertEqual(len(self.channel.commands), 5)
         self.assertTrue(all("1/8/2" in c for c in self.channel.commands), self.channel.commands)
         self.flow.cancel(ADMIN, first["op_id"])
-        second = self.prepare("remove")
+        second = self.prepare("reprovision")
         self.assertEqual(second["backup"]["taken_at"], first["backup"]["taken_at"])
         self.assertIn("reaproveitado", second["events"][0]["outcome"])
         self.channel.commands.clear()
         self.assertEqual(self.run_op(op=second)["state"], "completed")
-        self.assertTrue(all("1/8/2" in c for c in self.channel.commands if c.startswith("show ")),
+        self.assertTrue(all("1/8/2" in c for c in self.channel.commands if c != "show gpon onu uncfg"),
                         self.channel.commands)
         self.assertNotIn("show running-config", self.channel.commands)
 

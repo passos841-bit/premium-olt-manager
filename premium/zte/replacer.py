@@ -314,6 +314,8 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=None):
         return _change(channel, backup, ports, record, sleep)
     if kind == "reboot":
         return _reboot(channel, backup, ports, record, sleep)
+    if kind == "remove":
+        return _exclude(channel, backup, record)
     restore_only = restore_only or kind == "restore"
     try:
         before = observe(channel, backup, ports, tolerate=restore_only)
@@ -321,12 +323,6 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=None):
         raise Refused("Não foi possível conferir a situação atual na OLT.") from None
     baseline, situation = before["neighbors"], before["situation"]
     offset = 1
-    if kind == "remove":
-        if situation == "removed":
-            record("conferência", "já desautorizada", "nada a enviar")
-            return dict(_blank(baseline), situation="removed")
-        if situation != "original":
-            raise Refused("A configuração mudou depois do backup. Gere uma nova operação.")
     if not restore_only:
         if situation != "original":
             raise Refused("A configuração mudou depois do backup. Gere uma nova operação.")
@@ -341,8 +337,6 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=None):
         if now["situation"] == "original" and now["neighbors"] == baseline:
             raise Refused("A desautorização não foi aplicada. A ONU continua como estava.")
         _expect(channel, backup, ports, baseline, "removed", record, "conferência da desautorização", now)
-        if kind == "remove":
-            return dict(_blank(baseline), situation="removed")
         situation = "removed"
         _discover(channel, backup, record, sleep)
     elif situation == "foreign":
@@ -361,6 +355,53 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=None):
     _synchronize(channel, backup, result, record, sleep)
     _final_check(channel, backup, ports, baseline, record, sleep)
     return result
+
+
+def identity(reader, pon, onu_id, serial, ports):
+    """Para excluir basta saber quem está no ID: nenhuma configuração é lida nem guardada."""
+    if pon not in ports:
+        raise Refused("Porta fora do inventário.")
+    try:
+        _, registered = _port(reader, pon)
+    except Exception:
+        raise Refused("Leitura incompleta. Nada foi alterado.") from None
+    model, found = registered.get(onu_id, ("", ""))
+    if found != serial and (onu_id in registered or any(sn == serial for _, sn in registered.values())):
+        raise Refused("O serial informado não está neste ONU ID. Nada foi preparado.")
+    return dict(serial=serial, pon=pon, onu_id=onu_id, model=model, definitive=True, interface=[], omci=[],
+                registration=f"onu {onu_id} type {model} sn {serial}")
+
+
+def _exclude(channel, backup, record):
+    """Retira o cadastro e confere, só na porta da ONU. Não há restauração."""
+    pon, onu_id, serial = backup["pon"], backup["onu_id"], backup["serial"]
+    try:
+        registered = _port(channel, pon)[1]
+    except Exception:
+        raise Refused("Não foi possível conferir a situação atual na OLT.") from None
+    others = {i: v for i, v in registered.items() if i != onu_id}
+    if onu_id not in registered and all(sn != serial for _, sn in registered.values()):
+        record("conferência", "já não estava cadastrada", "nada a enviar")
+        return dict(_blank(others), situation="removed")
+    if registered.get(onu_id, ("", ""))[1] != serial:
+        raise Refused("O serial não está mais neste ONU ID. Nada foi enviado.")
+    record("conferência prévia", "aprovada", "serial, porta e ID conferidos")
+    try:
+        _phase(channel, backup, "deprovision", commands(backup)["deprovision"], record, 1)
+    except Aborted as error:
+        if not any(command.startswith("no onu ") for command in channel.sent):
+            raise Refused(str(error)) from None
+        raise
+    try:
+        after = _port(channel, pon)[1]
+    except Exception:
+        raise Aborted("Não foi possível confirmar a exclusão.", uncertain=True) from None
+    if onu_id in after and after[onu_id][1] == serial:
+        raise Refused("A exclusão não foi aplicada. A ONU continua cadastrada.")
+    if {i: v for i, v in after.items() if i != onu_id} != others:
+        raise Aborted("Outra ONU desta porta mudou durante a exclusão. Confira a porta.", uncertain=False)
+    record("conferência da exclusão", "confirmada", "demais ONUs da porta sem alteração")
+    return dict(_blank(others), situation="removed")
 
 
 def _change(channel, backup, ports, record, sleep):

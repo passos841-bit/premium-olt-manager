@@ -332,7 +332,16 @@ async function followJob(job) {
   if (job.state==='done' && job.op_id && state.user===account) {
     const query=new URLSearchParams({op_id:job.op_id})
     if (authorize) showOperation(await api('operation?'+query))
-    else showReplacement(await api('replacement?'+query))
+    else {
+      const op=await api('replacement?'+query)
+      showReplacement(op)
+      if (op.kind==='remove' && op.state==='completed') {  // some das autorizadas e entra nas não autorizadas
+        state.snapshot=await api('overview')
+        state.data=prepare(state.snapshot,state.olt)
+        $('.onu-actions')?.remove()
+        paint()
+      }
+    }
   } else if (authorize) { toast(job.error); loadOperations() }
   else { if (job.state==='failed') toast(job.error); loadReplacements() }
 }
