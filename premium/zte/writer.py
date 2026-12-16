@@ -1,0 +1,173 @@
+"""Executor guardado de autorização de UMA ONU nova.
+
+Nesta versão o único canal de escrita aceito é o simulador, conferido por tipo. O terminal SSH
+real (driver.py) continua apenas com leituras e não possui método de envio de configuração.
+"""
+import hashlib
+import re
+
+from . import parsers, plans
+from .simulator import SimulatedChannel
+
+_FORBIDDEN = re.compile(r"(?i)^\s*(no|write|reboot|reset|restore|erase|delete|clear|copy|format|shutdown|"
+                        r"undo|remove|load|save)\b")
+_CONFIG, _IF, _MNG, _PRIV = "ZXAN(config)#", "ZXAN(config-if)#", "ZXAN(gpon-onu-mng)#", "ZXAN#"
+
+
+class Refused(RuntimeError):
+    """Nada foi enviado que altere a OLT."""
+
+
+class Aborted(RuntimeError):
+    """Interrompido depois de iniciar alterações. Nunca repetir nem desfazer automaticamente."""
+
+    def __init__(self, message, *, uncertain):
+        super().__init__(message)
+        self.uncertain = uncertain
+
+
+def phases(plan):
+    """Registro e serviço em sessões de configuração separadas, com conferência entre elas."""
+    commands = plans._render(plan)
+    return commands[:4] + ["end"], [commands[0], *commands[4:]]
+
+
+def digest(plan):
+    register, service = phases(plan)
+    return hashlib.sha256("\n".join(register + service).encode()).hexdigest()
+
+
+def guard(command, plan):
+    """Segunda barreira, independente do gerador: o comando só pode citar a porta, o ID e o serial aprovados."""
+    index = f'{plan["pon"]}:{plan["onu_id"]}'
+    if (type(command) is not str or not command or len(command) > 200 or not command.isprintable()
+            or any(c in command for c in ";|?!`$&<>\\\"'") or _FORBIDDEN.match(command)):
+        raise Refused("Comando recusado pelo executor.")
+    if any(found != index for found in re.findall(r"gpon-onu_(\S*)", command)):
+        raise Refused("Comando aponta para uma ONU não autorizada.")
+    if any(found != plan["pon"] for found in re.findall(r"gpon-olt_(\S*)", command)):
+        raise Refused("Comando aponta para uma porta não autorizada.")
+    if re.match(r"\s*onu\b", command) and command != f'onu {plan["onu_id"]} type {plan["model"]} sn {plan["serial"]}':
+        raise Refused("Somente o cadastro da ONU aprovada é permitido.")
+    if command.startswith("interface ") and command not in (f'interface gpon-olt_{plan["pon"]}',
+                                                           f"interface gpon-onu_{index}"):
+        raise Refused("Interface não autorizada.")
+
+
+def preflight(reader, plan, ports):
+    """Leituras atuais: a pendência continua, o ID está livre e o serial não existe em porta alguma."""
+    pon, serial, onu_id = plan["pon"], plan["serial"], plan["onu_id"]
+    if pon not in ports:
+        raise Refused("Porta fora do inventário.")
+    try:
+        waiting = parsers.pending(reader.read("show gpon onu uncfg"))
+        if not any(p["serial"] == serial and p["pon"] == pon for p in waiting):
+            raise Refused("A ONU não aparece mais como não autorizada nesta porta.")
+        for port in sorted(ports):
+            admin, registered = parsers.port_config(reader.read(f"show running-config interface gpon-olt_{port}"), port)
+            if any(sn == serial for _, sn in registered.values()):
+                raise Refused(f"Serial já cadastrado na porta {port}.")
+            if port == pon:
+                if admin != "enabled":
+                    raise Refused("Porta GPON desativada ou em estado incerto.")
+                if onu_id in registered:
+                    raise Refused("O ONU ID foi ocupado. Gere uma nova prévia.")
+    except Refused:
+        raise
+    except Exception:
+        raise Refused("Não foi possível conferir a situação atual na OLT.") from None
+
+
+def _send(channel, plan, commands, offset, record):
+    mode = _PRIV
+    for i, command in enumerate(commands, offset):
+        guard(command, plan)
+        if command == "configure terminal":
+            expected = _CONFIG
+        elif command.startswith("interface "):
+            expected = _IF
+        elif command.startswith("pon-onu-mng "):
+            expected = _MNG
+        elif command == "exit":
+            expected = _CONFIG
+        elif command == "end":
+            expected = _PRIV
+        else:
+            expected = mode
+        record(f"comando {i}", "enviando", command.split()[0])
+        try:
+            output, prompt = channel.send(command)
+        except Exception:
+            record(f"comando {i}", "sem resposta", "conexão perdida ou tempo excedido")
+            raise Aborted(f"Sem resposta ao comando {i}. Não se sabe se foi aplicado.", uncertain=True) from None
+        if prompt != expected or output.strip() not in ("", "[Successful]"):
+            record(f"comando {i}", "resposta inesperada", "execução interrompida")
+            raise Aborted(f"Resposta inesperada ao comando {i}. Execução interrompida.", uncertain=False)
+        record(f"comando {i}", "confirmado", "")
+        mode = prompt
+
+
+def verify(reader, plan):
+    """Somente leituras. Autorizada, GPON e óptica são conclusões separadas. Internet não é medida aqui."""
+    index = f'{plan["pon"]}:{plan["onu_id"]}'
+    result = dict(checked=False, registered=False, configured=False, template=False, gpon_state="unknown", onu_rx=None,
+                  internet="nao_verificada")
+    try:
+        _, registered = parsers.port_config(
+            reader.read(f'show running-config interface gpon-olt_{plan["pon"]}'), plan["pon"])
+        result["registered"] = registered.get(plan["onu_id"]) == (plan["model"], plan["serial"])
+        result["checked"] = True  # o cadastro foi lido: dá para saber se a ONU existe
+        if not result["registered"]:
+            return result
+        details = parsers.interface(reader.read(f"show running-config interface gpon-onu_{index}"), index)
+        result["configured"] = all(details[k] == plan[k] for k in ("name", "vlan", "user_vlan", "upload", "download")) \
+            and len(details["services"]) == 1
+        result["template"] = parsers.omci(reader.read(f"show onu running config gpon-onu_{index}"), index) \
+            == plan["template"]
+        states = parsers.states(reader.read(f'show gpon onu state gpon-olt_{plan["pon"]}'), plan["pon"])
+        result["gpon_state"] = states.get(plan["onu_id"], {}).get("state", "unknown")
+        if result["gpon_state"] == "working":
+            power = parsers.optical(reader.read(f"show pon power attenuation gpon-onu_{index}"))
+            result["onu_rx"] = power.get("onu_rx")
+    except Exception:
+        result["error"] = "Verificação incompleta. Repita a consulta."
+    return result
+
+
+def execute(channel, plan, ports, record):
+    """Executa o plano aprovado no simulador. `record(passo, resultado, detalhe)` grava antes de prosseguir."""
+    if type(channel) is not SimulatedChannel:
+        raise Refused("Nesta versão não existe canal de escrita para equipamento real.")
+    register, service = phases(plan)
+    for command in register + service:
+        guard(command, plan)  # recusa o plano inteiro antes do primeiro envio
+    preflight(channel, plan, ports)
+    record("conferência prévia", "aprovada", "pendência, ID e serial conferidos em todas as portas")
+    index = f'{plan["pon"]}:{plan["onu_id"]}'
+    try:
+        _send(channel, plan, register, 1, record)
+    except Aborted as error:
+        if not any(command.startswith("onu ") for command in channel.sent):
+            raise Refused(str(error)) from None  # parou antes do cadastro: nada mudou
+        raise
+    # Antes de tocar na interface da ONU, provar que o ID pertence à ONU nova e está vazio.
+    try:
+        _, registered = parsers.port_config(
+            channel.read(f'show running-config interface gpon-olt_{plan["pon"]}'), plan["pon"])
+        if registered.get(plan["onu_id"]) != (plan["model"], plan["serial"]):
+            raise ValueError
+        current = parsers.interface(channel.read(f"show running-config interface gpon-onu_{index}"), index)
+        if current["services"] or current["upload"]:
+            raise ValueError
+    except Exception:
+        record("conferência do cadastro", "divergente", "serviço não aplicado")
+        raise Aborted("O cadastro não pôde ser confirmado no ID aprovado. Serviço não aplicado.",
+                      uncertain=False) from None
+    record("conferência do cadastro", "confirmada", "ID pertence à ONU aprovada e está vazio")
+    _send(channel, plan, service, len(register) + 1, record)
+    result = verify(channel, plan)
+    if not (result["registered"] and result["configured"] and result["template"]):
+        record("verificação final", "divergente", "")
+        raise Aborted("A configuração lida difere do plano.", uncertain=False)
+    record("verificação final", "configuração confirmada", f'GPON {result["gpon_state"]}')
+    return result

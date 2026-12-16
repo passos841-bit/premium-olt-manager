@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from http.cookies import SimpleCookie, CookieError
 from .auth import RateLimited
 from .db import Conflict, DatabaseError
-from .service import fields, require
+from .service import PLAN_FIELDS, fields, require
 
 ROUTES = {
     ("GET", "me"): "Sessão e token de proteção contra CSRF",
@@ -23,7 +23,18 @@ ROUTES = {
     ("POST", "disable"): "Desativar conta local",
     ("POST", "olts"): "Cadastrar ou atualizar OLT",
     ("POST", "sync"): "Enfileirar sincronização de leitura",
-    ("POST", "simulate"): "Simular e reservar ID local"
+    ("POST", "simulate"): "Simular e reservar ID local",
+    ("POST", "discover"): "Buscar agora ONUs não autorizadas (leitura)",
+    ("GET", "options"): "Catálogo e combinações observadas para autorizar",
+    ("GET", "operations"): "Operações de autorização",
+    ("GET", "operation"): "Detalhe e auditoria de uma autorização",
+    ("POST", "draft"): "Criar prévia de autorização",
+    ("POST", "approve"): "Confirmação administrativa",
+    ("POST", "run_simulation"): "Executar no simulador (recusado em produção)",
+    ("POST", "check"): "Verificar a ONU por leitura",
+    ("POST", "cancel"): "Cancelar prévia ou confirmação",
+    ("POST", "resolve"): "Encerrar falha parcial após reconciliação",
+    ("POST", "attest"): "Registrar conferência humana de internet"
 }
 COOKIE = "__Host-premium"
 MAX_BODY = 16384
@@ -93,7 +104,7 @@ class Api:
             if route == "logout":
                 auth.logout(token)
                 return Reply(200, {"message": "Sessão encerrada."}, "")
-            return Reply(200, self._process(user, method, route, data))
+            return Reply(200, self._process(user, method, route, data, ip))
         except RateLimited as exc:
             return bad(429, str(exc))
         except PermissionError:
@@ -111,7 +122,39 @@ class Api:
         except Exception:
             return bad(500, "Operação não concluída.")
 
-    def _process(self, user, method, route, data):
+    def _provisioning(self, user, route, data, ip):
+        flow = self.service.provisioning
+        if route == "options":
+            require(user, "operator", "admin")
+            fields(data, ("olt_id", "pon"))
+            return flow.options(self.service.lookup(data["olt_id"])["id"], data["pon"])
+        if route == "operations":
+            require(user, "operator", "admin")
+            fields(data, ())
+            return flow.listing()
+        if route in ("operation", "check"):
+            require(user, "operator", "admin")
+            fields(data, ["op_id"])
+            return flow.get(data["op_id"]) if route == "operation" else flow.check(user, data["op_id"])
+        if route == "draft":
+            require(user, "operator", "admin")
+            fields(data, PLAN_FIELDS)
+            return flow.draft(user, data)
+        if route == "cancel":
+            require(user, "operator", "admin")
+            fields(data, ["op_id"])
+            return flow.cancel(user, data["op_id"])
+        require(user, "admin")
+        if route == "approve":
+            fields(data, ["op_id", "serial", "commands_hash", "password", "accept_warnings"])
+            return flow.approve(user, data, ip)
+        if route == "run_simulation":
+            fields(data, ["op_id"])
+            return flow.execute(user, data["op_id"])
+        fields(data, ["op_id", "note"])
+        return (flow.resolve if route == "resolve" else flow.attest)(user, data["op_id"], data["note"])
+
+    def _process(self, user, method, route, data, ip="local"):
         svc = self.service
         actor = user["username"]
         if route == "overview":
@@ -128,6 +171,12 @@ class Api:
             return svc.inventory.rx_series(svc.lookup(data["olt_id"])["id"], data["serial"], data["period"])
         if route == "simulate":
             return svc.simulate(user, data, reserve=True)
+        if route in ("options", "operations", "operation", "draft", "approve", "run_simulation", "check",
+                     "cancel", "resolve", "attest"):
+            return self._provisioning(user, route, data, ip)
+        if route == "discover":
+            fields(data, ["olt_id"])
+            return svc.discover(user, data["olt_id"])
         if route == "sync":
             require(user, "operator", "admin")
             fields(data, ["olt_id"])

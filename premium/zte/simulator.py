@@ -75,5 +75,89 @@ gpon-onu_1/8/1:1 TEST00000001 unknown""",
         return self.responses[command]
 
 
+class SimulatedChannel(SimulatedOLT):
+    """OLT de mentira que aceita configuração. Existe só em laboratório e testes.
+
+    `faults` mapeia o número do comando enviado (a partir de 1) para "disconnect", "timeout",
+    "error", "prompt" ou "silent" (confirma sem aplicar)."""
+
+    def __init__(self, faults=None, state="working"):
+        super().__init__()
+        self.sent = []
+        self.faults = dict(faults or {})
+        self.state = state
+        self._mode = "ZXAN#"
+        self._target = None
+        self._lost = False
+
+    def read(self, command):
+        if self._lost:
+            raise ConnectionError("Sessão simulada encerrada.")
+        allow(command)
+        self.commands.append(command)
+        if command not in self.responses and command.startswith("show running-config interface gpon-onu_"):
+            index = command.rsplit(" ", 1)[1]
+            return f"interface {index}\n!"
+        if command not in self.responses and command.startswith("show onu running config gpon-onu_"):
+            raise KeyError(command)  # ONU sem serviço: a leitura não devolve bloco OMCI
+        return self.responses[command]
+
+    def send(self, command):
+        if self._lost:
+            raise ConnectionError("Sessão simulada encerrada.")
+        self.sent.append(command)
+        fault = self.faults.get(len(self.sent))
+        if fault == "disconnect":
+            self._lost = True
+            raise ConnectionError("Desconexão simulada.")
+        if fault == "timeout":
+            self._lost = True
+            raise TimeoutError("Tempo simulado excedido.")
+        if fault == "error":
+            return "%Code 20203-SIMULADO : Invalid input detected.", self._mode
+        if fault != "silent":
+            self._apply(command)
+        if command == "configure terminal" or command == "exit":
+            self._mode = "ZXAN(config)#"
+        elif command.startswith("interface "):
+            self._mode = "ZXAN(config-if)#"
+        elif command.startswith("pon-onu-mng "):
+            self._mode = "ZXAN(gpon-onu-mng)#"
+        elif command == "end":
+            self._mode = "ZXAN#"
+        return "", "ZXAN(config)#" if fault == "prompt" else self._mode
+
+    def _apply(self, command):
+        words = command.split()
+        if command.startswith(("interface ", "pon-onu-mng ")):
+            self._target = (words[0], words[1])
+        elif command in ("exit", "end"):
+            self._target = None
+        elif words[0] == "onu" and self._target:
+            self._register(self._target[1].removeprefix("gpon-olt_"), int(words[1]), words[3], words[5])
+        elif self._target and self._target[0] == "interface":
+            self._append(f"show running-config interface {self._target[1]}", f"interface {self._target[1]}", command)
+        elif self._target:
+            self._append(f"show onu running config {self._target[1]}", f"pon-onu-mng {self._target[1]}", command)
+
+    def _append(self, key, header, line):
+        body = self.responses.get(key, header + "\n!").removesuffix("!")
+        self.responses[key] = f"{body} {line}\n!"
+
+    def _register(self, pon, onu_id, model, serial):
+        port = f"gpon-olt_{pon}"
+        index = f"gpon-onu_{pon}:{onu_id}"
+        self.responses[f"show running-config interface {port}"] += f" onu {onu_id} type {model} sn {serial}\n"
+        self.responses[f"show gpon onu baseinfo {port}"] += f"{index} {model} sn SN:{serial} ready\n"
+        states = self.responses[f"show gpon onu state {port}"]
+        rows = [line for line in states.splitlines() if not line.startswith("ONU Number")]
+        rows.append(f"{index} enable enable operation {self.state}")
+        self.responses[f"show gpon onu state {port}"] = "\n".join(rows)
+        self.responses[f"show pon power attenuation {index}"] = (
+            "OLT ONU Attenuation\n up Rx :-21.0(dbm) Tx:2.0(dbm) 23.0(dB)\n down Tx :6.0(dbm) Rx:-19.5(dbm) 25.5(dB)")
+        waiting = self.responses["show gpon onu uncfg"].splitlines()
+        self.responses["show gpon onu uncfg"] = "\n".join(line for line in waiting if serial not in line)
+
+
 def fixture() -> dict:
     return _read_inventory(SimulatedOLT(), {}, 0, 5)

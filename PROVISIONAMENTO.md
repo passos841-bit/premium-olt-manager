@@ -119,8 +119,45 @@ Não excluir ONU automaticamente após falha parcial.
 
 O provisionamento real permanecerá desabilitado durante o desenvolvimento inicial.
 
-## Implementação desta versão
+## Implementação desta versão (Fase 17)
 
-O formulário exige escolha e conferência de modelo, template, VLANs e perfis. Sugestões usam combinações observadas para o tipo selecionado, com prioridade da PON. Os identificadores veip-v1, flow-v1 e flow-1ge-v1 correspondem aos três geradores de premium/zte/plans.py. A simulação aceita apenas nomes normalizados. Usa user-vlan no trecho OMCI e VLAN de rede no lado da rede do service-port. Mapeamentos com valores diferentes precisam de validação de campo antes de qualquer implementação futura de escrita.
+### Fluxo
+1. **Descoberta.** O ciclo de estado (900 s) já lê `show gpon onu uncfg`. "Buscar agora" envia só esse comando, no máximo uma vez por minuto. A tela mostra serial, OLT, slot, porta, primeira e última vez vista e se o serial já está cadastrado.
+2. **Parâmetros.** Modelo, template, VLAN e perfis começam vazios. Os modelos vêm ordenados pelo uso real na porta e na OLT, com as combinações em uso e o botão "Usar". O prefixo do serial não é usado. O menor ID livre vem selecionado.
+3. **Prévia.** Validação no servidor, reserva local de serial e ID por 5 minutos, comandos completos nas duas etapas e avisos de combinações nunca observadas.
+4. **Confirmação administrativa.** Só admin. Digitar o serial, repetir a senha do painel, aceitar os avisos. Antes de confirmar, o servidor lê a OLT: a pendência continua, o serial não existe em nenhuma porta e o ID está livre.
+5. **Execução.** Somente no simulador. Em produção o fluxo termina em "Confirmada, não executada".
+6. **Verificação.** Quatro conclusões separadas: autorizada (cadastro, serviço e OMCI iguais ao plano), GPON em operação, potência lida e internet. Internet nunca é afirmada pelo painel; o administrador pode registrar, com texto, como conferiu.
 
-A API reconstrói registro, serviço e padrão OMCI a partir da prévia e compara com o plano. A reserva é exclusivamente local, com validade de cinco minutos. Outros sistemas, inclusive SmartOLT, não conhecem essa reserva. Não há pré-autorização para execução ou garantia de que o identificador permaneça livre na OLT. A etapa de aprovação de uma operação real não está habilitada. O simulador nunca informa que o cliente ficou online.
+### Estados
+preview, approved, executing, authorized, failed (nada alterado), partial (resposta inesperada ou divergência após o cadastro), uncertain (desconexão ou timeout), rejected, cancelled, expired, resolved. `partial` e `uncertain` mantêm serial e ID bloqueados até um administrador reconciliar por leitura e descrever o que conferiu. Nada é repetido nem desfeito automaticamente. Execução interrompida por reinício do serviço vira `uncertain`.
+
+### Executor (premium/zte/writer.py)
+- Aceita somente o canal do simulador, conferido por tipo. O terminal SSH real não tem método de envio de configuração e sua lista de leituras recusa todos os comandos de escrita.
+- Os comandos são regerados do plano confirmado e comparados por SHA-256. Uma segunda barreira recusa outra porta, outro ID, outro serial, outra interface, `no`, `write`, `reboot`, separadores e caracteres de controle.
+- Depois do cadastro, só entra em `interface gpon-onu` se a leitura mostrar o serial e o modelo aprovados naquele ID e a interface vazia. Isso protege clientes existentes se o ID for ocupado por outro sistema (SmartOLT).
+- Qualquer resposta ou prompt fora do esperado interrompe tudo. Nenhum comando é enviado depois.
+
+## Proposta de liberação controlada (não implementada, não aprovada)
+
+Objetivo único: cadastrar **uma** ONU nova, identificada e aprovada antes. Nada de alterar ou remover clientes, VLANs, perfis, portas ou uplinks.
+
+1. Novo canal de escrita em módulo próprio, revisado à parte, sem mudar o executor de leitura. READ_ONLY=true continua valendo para todo o resto.
+2. Liberação de uso único criada pelo administrador **no servidor** (não pelo painel): OLT, serial, porta, ID, hash dos comandos e validade de minutos. O canal real só abre se a liberação corresponder à operação confirmada, e a apaga ao começar.
+3. Canal preso à chave de host da OLT cadastrada. Mesmas barreiras, conferências e interrupções do simulador.
+4. Sem `write`. Sem rollback automático. Liberação nova para cada tentativa.
+
+## Condições para autorizar a primeira ONU real
+
+1. Autorização escrita e específica do administrador: OLT, serial, porta, ID, modelo, template, VLAN, user VLAN, perfis, nome e janela.
+2. O canal real da proposta implementado, testado e aprovado. Hoje ele não existe.
+3. Respostas reais da C300 capturadas em sessão acompanhada: prompts `(config)#`, `(config-if)#` e `(gpon-onu-mng)#`, retorno do comando `onu`, formato de erro. No simulador são suposições.
+4. "Buscar agora" e a conferência da confirmação exercitadas na OLT real com uma ONU pendente. Até 16/12/2026 a lista real esteve vazia nos testes, então o formato preenchido de `uncfg` não foi validado em campo.
+5. ONU de teste própria (não de cliente), em modelo, template, VLAN e perfis já em uso na mesma porta, com user VLAN igual à VLAN e nenhum aviso na prévia.
+6. Ninguém autorizando ONUs no SmartOLT ou no terminal durante a janela, e decisão sobre como o SmartOLT tratará a ONU criada por fora.
+7. Cópia da configuração da OLT feita pelo administrador antes, e acesso de terminal disponível durante a operação.
+8. Plano manual de desfazer, executado só pelo administrador e só depois de conferir serial e ID.
+9. Decisão sobre `write`: sem ele, a ONU some se a OLT reiniciar.
+10. Limite de tamanho de nome e descrição aceito pela C300 confirmado.
+11. Backup do painel verificado e restore-drill recente.
+12. Alguém para conferir PPPoE ou DHCP e navegação do cliente depois. Recomendável uma segunda pessoa revisar a prévia (hoje o sistema permite que o mesmo admin prepare e confirme).

@@ -38,3 +38,10 @@
 - API `rx` e `storage`, comandos `maintain` e `storage`, ferramenta MCP `get_onu_rx_history`.
 - Testes de retenção em SQLite e PostgreSQL isolado. restore-drill passa a contar o histórico de Rx. Ver RETENCAO.md.
 - Teste com cópia real: o servidor de teste preserva as amostras do snapshot, sem sobrepor o Rx em lote com um detalhe mais antigo.
+
+## 0.4.0 • 16/12/2026
+
+- Tela de autorização de ONU nova: descoberta com slot, porta e datas, "Buscar agora", modelos ordenados pelo inventário real, escolha manual, prévia em duas etapas, avisos, confirmação administrativa e auditoria (migração 004).
+- Executor guardado, somente para o simulador, com conferência antes de enviar, proteção do ID de clientes existentes e interrupção em resposta inesperada. Escrita real inexistente; READ_ONLY=true.
+- Verificação posterior separando autorizada, GPON, óptica e internet. Reconciliação e resolução manual de falhas parciais.
+- A lista de ONUs pendentes passa a registrar primeira e última vez vista.

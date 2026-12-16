@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process'
 import { html } from '../frontend/ui.js'
 import { dashboard, lineChart, rxChart, periodTabs, periods } from '../frontend/charts.js'
 import { baseQuery, csvContent, listing, matching, onuDetails, prepare, titles } from '../frontend/pages.js'
-import { oltForm, planBody, planForm, preview, provision, suggest } from '../frontend/forms.js'
+import { oltForm } from '../frontend/forms.js'
+import { planBody, planForm, provision, suggest, operationView, operationsList, verification } from '../frontend/provision.js'
 
 // O processo filho usa SQLite em memória e o simulador, sem porta HTTP ou SSH.
 function laboratory(script, payload = null) {
@@ -129,14 +130,6 @@ test('isola duas OLTs com porta e ID iguais e não cruza sugestões', () => {
   fixture.onus.push({...fixture.onus[0],olt_id:'laboratorio',template:'outro'})
   assert.equal(prepare(fixture,'laboratorio').onus.length,1)
   assert.equal(prepare(fixture,'amaro').onus.length,2)
-  const data = prepare(fixture)
-  data.onus[1].pon='1/8/2'
-  data.onus[1].template='distante'
-  const suggested = suggest(data.onus,data.pending[0],data.onus[0].model)
-  assert.match(suggested.markup,/veip-v1/)
-  assert.doesNotMatch(suggested.markup,/distante|outro/)
-  data.onus[0].stale=true
-  assert.match(suggest(data.onus,data.pending[0],data.onus[0].model).markup,/distante/)
 })
 
 test('escapa valores em atributos, marcação e CSV, mantendo números negativos', () => {
@@ -160,19 +153,54 @@ test('a ficha de uma OLT fixa o endereço, o usuário e a chave de host', () => 
   }
 })
 
-test('oculta simulação para leitores e valida payload da interface no serviço Python', () => {
+test('autorização: nada é pré-escolhido pelo serial e leitores não têm acesso', () => {
   const data = prepare(snapshot)
   const row = data.pending[0]
   assert.match(provision(data,{role:'viewer'}).markup,/Apenas operadores/)
   assert.doesNotMatch(listing('pending',baseQuery(),data.pending,{role:'viewer'}).markup,/data-action="simulate"/)
-  assert.match(planForm(data,row,[1,2]).markup,/name="onu_id"/)
+  const page = provision(data,user).markup
+  assert.match(page,/execução acontece somente no simulador/)
+  assert.match(provision(prepare({...snapshot,simulated:false}),user).markup,/nenhuma configuração é enviada à OLT/)
+  for (const text of ['TEST00000001','Slot','Porta GPON','1/8/1','Vista desde','Buscar agora']) assert.ok(page.includes(text),text)
+  const options = laboratory('svc.provisioning.options("amaro", "1/8/1")')
+  const form = planForm(row,options,data.templates).markup
+  for (const name of ['model','template','name','description','vlan','user_vlan','upload','download','onu_id']) assert.match(form,new RegExp('name="'+name+'"'),name)
+  // modelo, template, VLAN e perfis começam vazios; só o ID livre vem escolhido
+  for (const name of ['model','template','vlan','upload','download']) assert.match(form,new RegExp('name="'+name+'" required>\\s*<option value="" selected'),name)
+  assert.match(form,/<option value="1" selected/)
+  assert.doesNotMatch(form,/<option value="48"/)
+  assert.match(suggest(options,'').markup ?? suggest(options,''),/Escolha o modelo/)
+  const combos = suggest(options,'HGU-MITRA/ASKY').markup
+  assert.match(combos,/veip-v1/)
+  assert.match(combos,/data-action="use-combo"/)
+})
+
+test('autorização: prévia, confirmação, bloqueio em produção e verificação sem afirmar internet', () => {
+  const row = prepare(snapshot).pending[0]
   const body = planBody(row,{name:'João Luz',description:'',model:'HGU-MITRA/ASKY',template:'veip-v1',
     onu_id:'1',vlan:'10',user_vlan:'10',upload:'SMARTOLT-1G-UP',download:'SMARTOLT-1G-DOWN'})
   assert.equal(body.name,'Joao_Luz')
-  const response = laboratory('svc.simulate(user, payload, reserve=True)',body)
-  assert.equal(response.read_only,true)
-  assert.match(preview(response).markup,/name Joao_Luz/)
-  assert.doesNotMatch(preview(response).markup,/\bwrite\b/)
+  const op = laboratory('svc.provisioning.draft(user, payload)',body)
+  const preview = operationView(op,user).markup
+  for (const text of ['name Joao_Luz','onu 1 type HGU-MITRA/ASKY sn TEST00000001','approve-form','Digite o serial','type="password"','Sem <code>write</code>'])
+    assert.ok(preview.includes(text),text)
+  assert.doesNotMatch(op.register_commands.concat(op.service_commands).join('\n'),/\bwrite\b/)
+  assert.doesNotMatch(operationView(op,{role:'operator',username:'o'}).markup,/approve-form/)
+  const blocked = operationView({...op,state:'approved',executable:false},user).markup
+  assert.match(blocked,/bloqueada por READ_ONLY=true/)
+  assert.doesNotMatch(blocked,/data-action="run-op"/)
+  assert.match(operationView({...op,state:'approved'},user).markup,/data-action="run-op"/)
+  const good = {checked:true,registered:true,configured:true,template:true,gpon_state:'working',onu_rx:-19.5,internet:'nao_verificada'}
+  const shown = verification(good).markup
+  assert.match(shown,/ONU autorizada na OLT/)
+  assert.match(shown,/Internet do cliente funcionando/)
+  assert.match(shown,/Não verificado/)
+  assert.match(shown,/não significa cliente navegando/)
+  const failed = operationView({...op,state:'uncertain',result:{reconciliation:{...good,configured:false}}},user).markup
+  assert.match(failed,/resolve-form/)
+  assert.match(failed,/Nada é repetido ou desfeito automaticamente/)
+  assert.match(operationsList([op]).markup,/TEST00000001/)
+  assert.doesNotMatch(preview+blocked+shown+failed,/\[object Object\]|undefined|NaN/)
 })
 
 test('gráficos de disponibilidade e potência ignoram valores ausentes', () => {

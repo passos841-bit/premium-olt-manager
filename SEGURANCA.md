@@ -31,3 +31,14 @@ A informação anterior do operador indicava INPUT, FORWARD e OUTPUT permissivos
 ## Preparação para futuras alterações
 
 Não habilitar provisionamento com uma variável ou botão. Uma futura versão exigirá liberação administrativa distinta, aprovação individual de plano imutável, consulta atual de pendência e IDs, resposta confirmada por comando e conferência de configuração, estado e óptica. Falhas parciais exigem reconciliação manual. Nunca excluir uma ONU por conta própria, repetir escrita após interrupção ou enviar write para testar persistência.
+
+## Autorização de ONUs (Fase 17)
+
+READ_ONLY=true continua obrigatório. Não há canal de escrita para equipamento real: o executor aceita somente o simulador, e o terminal SSH mantém apenas leituras. Detalhes e proposta de liberação em PROVISIONAMENTO.md.
+
+| Ação | Função mínima |
+|---|---|
+| Buscar pendências, preparar e cancelar a própria prévia, verificar por leitura | operator |
+| Confirmar, executar no simulador, encerrar pendência, registrar conferência de internet | admin |
+
+A confirmação exige serial digitado, hash da prévia e a senha do painel. Tentativas erradas usam o mesmo limite do login (5 em 15 minutos), portanto também bloqueiam novos logins dessa conta. A senha não é armazenada nem vai para a auditoria. Confirmar uma operação e "Buscar agora" abrem uma sessão SSH de leitura na OLT, nunca ao mesmo tempo que uma coleta. A auditoria de cada operação grava quem, quando, passo e resultado; os comandos aparecem pelo número e verbo.

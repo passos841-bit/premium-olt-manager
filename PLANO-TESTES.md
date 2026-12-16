@@ -49,3 +49,11 @@ O processo Python abre FastAPI real por HTTPS em porta aleatória de 127.0.0.1, 
 ## Verificação de campo
 
 Depois da autorização de infraestrutura e do vínculo seguro, observar o primeiro ciclo e o primeiro rodízio completo. Comparar saídas sanitizadas dos comandos permitidos com os resultados do backend e de `python -m premium compare`. Validar em separado contagem de cadastros e pendências, VLANs configuradas e utilizadas, perfis reais, sinal, LOS, DyingGasp e timestamps. Mudança em relação a 279 ONUs exige reconciliação, nunca criação ou exclusão. As duas HGUs de referência já existem. Testar recuperação de serviço e restauração em ambiente isolado. Comprovar que a VPS não publica banco, painel de administração ou MCP e que SSH, WireGuard, PM2 e SmartOLT permanecem íntegros.
+
+## Autorização de ONUs (Fase 17)
+
+`tests/test_provisioning.py`: três templates, GPON fora de operação, ID ocupado, serial duplicado em outra porta, pendência que sumiu, desconexão e timeout em cada comando, erro e prompt inesperado em cada comando, cadastro silenciosamente não aplicado, configuração preexistente no ID, reconciliação e resolução, concorrência, confirmação e expiração, avisos, auditoria sem segredos, injeção em cada campo, gerador adulterado, ausência de canal real, bloqueio em serviço de produção, READ_ONLY=false, busca avulsa, papéis e limite de senha. A classe `Postgres` repete o fluxo no banco isolado e disputa seis prévias em paralelo. `tests/browser.cjs` percorre a autorização completa no navegador, inclusive senha errada e tela móvel.
+
+```sh
+PREMIUM_TEST_POSTGRES_URL=... python3 -m unittest tests.test_db_pg tests.test_retention tests.test_provisioning
+```

@@ -133,6 +133,17 @@ class Auth:
         # Raise only after the failed-attempt audit has committed.
         raise PermissionError("Usuário ou senha inválidos.")
 
+    def confirm(self, username, password, ip):
+        """Repetir a senha antes de uma confirmação sensível, com o mesmo limite de tentativas."""
+        attempt_id, account = self._begin_attempt(username, ip)
+        encoded = account["password_hash"] if account else _DUMMY
+        supplied = _hash(password if _valid_password(password) else "", encoded.split("$")[1])
+        valid = hmac.compare_digest(encoded, supplied) and account is not None
+        if valid:
+            with self.db.transaction(write=True) as tx:
+                tx.execute("DELETE FROM attempts WHERE attempt_id=?", attempt_id)
+        return valid
+
     def user(self, token):
         if not isinstance(token, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{43}", token):
             return None

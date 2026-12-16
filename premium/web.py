@@ -15,6 +15,7 @@ def application(service):
     @asynccontextmanager
     async def lifespan(app):
         service.initialize()
+        service.provisioning.recover()
         if not service.simulated:
             service.scheduler.start()
         yield

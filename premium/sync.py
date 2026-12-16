@@ -1,6 +1,7 @@
 """Single scheduler for the web process. No arbitrary work queue or write paths."""
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 
 from . import settings
@@ -26,6 +27,27 @@ class Scheduler:
         self.pending_failures = {}
         self.stop = threading.Event()
         self.last_maintenance = 0.0
+        self.next_discovery = {}
+
+    @contextmanager
+    def exclusive(self, oid):
+        """Uma única atividade por OLT: coleta, descoberta, conferência ou autorização."""
+        with self.guard:
+            if oid in self.active:
+                raise Conflict("Há uma coleta ou operação em andamento nesta OLT. Aguarde.")
+            self.active.add(oid)
+        try:
+            yield
+        finally:
+            with self.guard:
+                self.active.discard(oid)
+
+    def discover_due(self, oid):
+        """Reserva a vez da busca manual de ONUs não autorizadas, no máximo uma por minuto."""
+        with self.guard:
+            if time.monotonic() < self.next_discovery.get(oid, 0):
+                raise Conflict("Aguarde um minuto entre as buscas.")
+            self.next_discovery[oid] = time.monotonic() + 60
 
     def request(self, oid, actor):
         with self.guard:

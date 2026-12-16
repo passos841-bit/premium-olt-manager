@@ -1,6 +1,6 @@
 import { html, brand, icon, iconButton, option, themeButton, empty } from './ui.js'
-import { canSimulate, roles } from './pages.js'
-/** @import { Device, Onu, Pending, Plan, Simulation } from './types' */
+import { roles } from './pages.js'
+/** @import { Device } from './types' */
 
 const error = html`<p class="error" role="alert" hidden></p>`
 const submit = (label, picture='check') => html`<button class="primary" type="submit">${icon(picture,17)}${label}</button>`
@@ -94,74 +94,3 @@ export function oltBody(form) {
   for (const key of ['ssh_port','timeout','interval','optical_interval','max_onus','rx_limit','delta_limit']) body[key] = Number(body[key])
   return {...body, legacy:fields.legacy.checked, enabled:fields.enabled.checked, manufacturer:'ZTE', model:'C300', driver:'zte-c300'}
 }
-
-export const pendingKey = row => [row.olt_id,row.pon,row.serial].join(':')
-export function provision(data,user,chosen='') {
-  if (!canSimulate(user)) return empty('Apenas operadores e administradores podem simular provisionamento.','lock')
-  const pending = data.pending.filter(r=>data.olts.some(o=>o.id===r.olt_id && o.status==='online'))
-  if (!pending.length) return html`<section class="card">${empty('Nenhuma ONU pendente em OLTs com coleta válida.','pending')}</section>`
-  const selected = pending.find(p=>pendingKey(p)===chosen)
-  return html`<section class="card setup"><div class="section-head"><h2>Simular autorização</h2>${icon('lock')}</div>
-    <p class="sub">O simulador valida o plano e reserva o ID por cinco minutos. Nenhum comando é enviado à OLT.</p>
-    <label>ONU não autorizada<select id="pending">
-      ${option('','Selecione o serial e a porta',chosen)}
-      ${pending.map(p=>option(pendingKey(p),`${p.serial} · ${p.olt} · ${p.pon}`,chosen))}
-    </select></label>
-    <div id="plan">${selected ? 'Consultando IDs disponíveis…' : null}</div>
-  </section>`
-}
-export function planForm(data,row,ids) {
-  if (!ids.length) return empty('Nenhum ID disponível nesta porta.','alert')
-  const local = key => data[key].filter(r=>r.olt_id===row.olt_id)
-  const byName = row => [row.name,row.name]
-  const profiles = dir=>local('profiles').filter(p=>p.direction===dir).map(byName)
-  return html`<form id="simulate-form" method="post">
-    <div class="fields">
-      ${select('model','Tipo configurado',local('models').map(byName))}
-      ${select('template','Template',data.templates.map(t=>[t.id,t.name+' · '+t.id]))}
-    </div>
-    <div class="info" id="suggestions">Escolha o tipo configurado para ver combinações já utilizadas nesta OLT.</div>
-    <div class="fields">
-      ${input('name','Nome do cliente','',html`maxlength="64"`)}
-      <label>Descrição<input name="description" maxlength="128" placeholder="none"></label>
-      ${select('vlan','VLAN de rede',local('vlans').filter(v=>v.configured).map(v=>[v.vlan,v.vlan]))}
-      ${numeric('user_vlan','User VLAN','',1,4094)}
-      ${select('upload','Perfil de upload',profiles('up'))}
-      ${select('download','Perfil de download',profiles('down'))}
-      <label>ONU ID disponível<select name="onu_id" required>${ids.map(id=>option(id,id,ids[0]))}</select></label>
-    </div>
-    <p class="sub">No nome e na descrição, espaços viram sublinhados e os acentos são removidos.</p>
-    <label class="check"><input required type="checkbox">Conferi o modelo, o template, os perfis e as VLANs.</label>
-    ${error}<footer class="form-footer">${submit('Simular e gerar prévia','eye')}</footer>
-  </form>`
-}
-
-/** @param {Onu[]} onus @param {Pending} row @param {string} model */
-export function suggest(onus, row, model) {
-  const stats = new Map()
-  const compatible = onus.filter(o=>o.olt_id===row.olt_id && !o.stale && o.model===model && o.template && o.upload && o.download)
-  const local = compatible.filter(o=>o.pon===row.pon)
-  for (const o of local.length ? local : compatible) {
-    const key = [o.template,o.upload,o.download].join(' · ')
-    stats.set(key, (stats.get(key)||0)+1)
-  }
-  if (!stats.size) return 'Nenhuma combinação completa observada para este tipo. Verifique a compatibilidade antes de simular.'
-  return html`<strong>Combinações observadas ${local.length ? 'nesta porta' : 'em outras portas desta OLT'}</strong>
-    ${[...stats].sort((a,b)=>b[1]-a[1]).slice(0,4).map(([key,n])=>html`<div>${key} (${n})</div>`)}`
-}
-/** @param {Pending} row @param {Record<string,string> & Pick<Plan,'template'>} fields @returns {Plan} */
-export function planBody(row, fields) {
-  const normalize = text=>text.trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ +/g,'_')
-  const {olt_id,serial,rack,pon} = row
-  const [shelf,slot] = pon.split('/').map(Number)
-  return {olt_id,serial,rack,pon,shelf,slot,onu_id:Number(fields.onu_id), model:fields.model,template:fields.template,
-    name:normalize(fields.name),description:normalize(fields.description)||'none',
-    upload:fields.upload,download:fields.download,vlan:Number(fields.vlan),user_vlan:Number(fields.user_vlan)}
-}
-/** @param {Simulation} result */
-export const preview = result => html`<div class="preview">
-  <h3>Prévia da simulação</h3><p>${result.message}</p>
-  <pre>${result.commands.join('\n')}</pre>
-  <p class="info">${icon('lock',16)} Execução bloqueada. Nenhuma alteração foi feita na OLT.</p>
-  <button type="button" data-action="restart">Nova simulação</button>
-</div>`

@@ -3,6 +3,7 @@ from . import settings, zte
 from .auth import Auth
 from .db import Conflict, Database
 from .inventory import Inventory
+from .provisioning import Provisioning
 from .sync import Scheduler, BATCH
 
 LISTS = ("cards", "ports", "models", "profiles", "vlans", "onus", "pending", "history", "alarms")
@@ -26,6 +27,7 @@ class Service:
         self.inventory = Inventory(db)
         self.simulated = simulated
         self.scheduler = Scheduler(self.inventory, db)
+        self.provisioning = Provisioning(self)
 
     def initialize(self):
         self.db.init()
@@ -74,6 +76,23 @@ class Service:
             backups = listings(settings.BACKUPS)
         return dict(result, olts=olts, templates=settings.TEMPLATES, backups=backups,
                     simulated=self.simulated, read_only=True)
+
+    def discover(self, user, oid):
+        """Busca avulsa de ONUs não autorizadas: um único comando de leitura."""
+        require(user, "operator", "admin")
+        olt = self.lookup(oid)
+        if olt["status"] != "online":
+            raise Conflict("Sincronize a OLT antes de buscar.")
+        self.scheduler.discover_due(olt["id"])
+        with self.provisioning._reader(olt) as reader:
+            from .zte import parsers
+            try:
+                found = parsers.pending(reader.read("show gpon onu uncfg"))
+            except ValueError:
+                raise Conflict("Resposta inesperada da OLT. Nada foi alterado.") from None
+        self.inventory.update_pending(olt["id"], found)
+        self.db.audit(user["username"], "discover", olt["id"])
+        return {"found": len(found), "message": f"Busca concluída: {len(found)} ONU(s) não autorizada(s)."}
 
     def save(self, user, data):
         require(user, "admin")

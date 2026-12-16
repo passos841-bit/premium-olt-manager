@@ -55,6 +55,21 @@ export type RxSeries = {
   events:{at:string; kind:RxEventKind; rx?:number | null; prev?:number | null}[]
   outages:{kind:'los' | 'dying_gasp' | 'offline'; at:string; to:string | null}[]
 }
+export type Options = {
+  ids:number[]
+  models:{name:string; on_port:number; on_olt:number; combos:{template:TemplateId; upload:string; download:string; vlan:number; user_vlan:number; count:number}[]}[]
+  vlans:{vlan:number; count:number; on_port:number; user_vlans:number[]; templates:TemplateId[]}[]
+  upload:{name:string; count:number}[]; download:{name:string; count:number}[]
+}
+export type OperationState = 'preview' | 'approved' | 'executing' | 'authorized' | 'failed' | 'partial' | 'uncertain' | 'rejected' | 'cancelled' | 'expired' | 'resolved'
+export type OperationSummary = {op_id:string; olt_id:string; serial:string; pon:string; onu_id:number; state:OperationState; actor:string; approver:string | null; created_at:string; updated_at:string}
+export type Verification = {checked:boolean; registered:boolean; configured:boolean; template:boolean; gpon_state:string; onu_rx:number | null; internet:'nao_verificada'; at?:string}
+export type Operation = OperationSummary & {
+  plan:Plan; commands_hash:string; warnings:string[]; executable:boolean
+  register_commands:string[]; service_commands:string[]
+  events:{seq:number; at:string; actor:string; step:string; outcome:string; detail:string}[]
+  result:{message?:string; verification?:Verification; reconciliation?:Verification; internet_attested?:{by:string; at:string; note:string}}
+}
 export type Scoped<T> = T & {olt_id:string}
 export type Overview = {
   simulated:boolean; read_only:true; olts:Olt[]; onus:Onu[]; pending:Pending[]

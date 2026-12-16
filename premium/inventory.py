@@ -247,6 +247,16 @@ def _observe(tx, olt, at, alarms, previous, new):
     return current
 
 
+def _track_pending(tx, olt_id, pending, at):
+    """Primeira e última vez em que cada ONU não autorizada foi vista."""
+    for item in pending:
+        tx.execute("INSERT INTO pending_seen(olt_id,serial,pon,first_seen,last_seen) VALUES(?,?,?,?,?) "
+                   "ON CONFLICT(olt_id,serial) DO UPDATE SET pon=excluded.pon,last_seen=excluded.last_seen",
+                   olt_id, item["serial"], item["pon"], at, at)
+    cutoff = (datetime.fromisoformat(at) - timedelta(days=90)).isoformat(timespec="microseconds")
+    tx.execute("DELETE FROM pending_seen WHERE olt_id=? AND last_seen<?", olt_id, cutoff)
+
+
 def _free(tx, row, pon):
     olt = _summary(row)
     ports = json.loads(row["catalog"]).get("ports", [])
@@ -256,8 +266,9 @@ def _free(tx, row, pon):
         return []
     occupied = tx.all(
         "SELECT onu_id FROM onus WHERE olt_id=? AND pon=? UNION "
-        "SELECT onu_id FROM reservations WHERE olt_id=? AND pon=? AND expires_at>?",
-        olt["id"], pon, olt["id"], pon, int(time.time()),
+        "SELECT onu_id FROM reservations WHERE olt_id=? AND pon=? AND expires_at>? UNION "
+        "SELECT onu_id FROM provision_ops WHERE olt_id=? AND pon=? AND state IN ('executing','partial','uncertain')",
+        olt["id"], pon, olt["id"], pon, int(time.time()), olt["id"], pon,
     )
     used = {o["onu_id"] for o in occupied}
     return [i for i in range(1, olt["max_onus"] + 1) if i not in used]
@@ -324,8 +335,15 @@ class Inventory:
                      "WHERE olt_id=? AND resolved_at ")
             alarms = tx.all(query + "IS NULL ORDER BY at DESC", olt_id)
             alarms += tx.all(query + "IS NOT NULL ORDER BY at DESC LIMIT 200", olt_id)
+            seen = {r["serial"]: r for r in tx.all("SELECT * FROM pending_seen WHERE olt_id=?", olt_id)}
             for entry in catalog["pending"]:
                 entry["stale"] = stale
+                shelf, slot, port = (int(part) for part in entry["pon"].split("/"))
+                first = seen.get(entry["serial"], {})
+                entry.update(shelf=shelf, slot=slot, port=port, first_seen=first.get("first_seen"),
+                             last_seen=first.get("last_seen"),
+                             registered=bool(tx.one("SELECT 1 AS x FROM onus WHERE serial=? AND seen=1",
+                                                    entry["serial"])))
             return dict(catalog, onus=onus, history=history, alarms=alarms)
 
     def history(self, olt_id, serial):
@@ -344,6 +362,7 @@ class Inventory:
             alarms.set("collection", False)
             old = {r["serial"]: json.loads(r["sample"]) for r in
                    tx.all("SELECT serial,sample FROM onus WHERE olt_id=?", olt_id)}
+            _track_pending(tx, olt_id, catalog.get("pending", []), at)
             # A complete read updates presence. Retain absent serials for
             # reconciliation. A failed read never enters this transaction.
             tx.execute("UPDATE onus SET seen=0 WHERE olt_id=? AND seen=1", olt_id)
@@ -372,6 +391,19 @@ class Inventory:
                     "UPDATE olts SET status='online',last_sync=?,last_attempt=?,error=NULL,"
                     "catalog=? WHERE id=?", at, at, _encode(catalog), olt_id,
                 )
+
+    def update_pending(self, olt_id, pending):
+        """Resultado da busca avulsa: troca só as pendências, sem tocar em estados nem no rodízio."""
+        with self.db.transaction(write=True) as tx:
+            tx.lock("inventory")
+            row = _olt(tx, olt_id)
+            catalog = json.loads(row["catalog"])
+            racks = {p["pon"]: p["rack"] for p in catalog.get("ports", [])}
+            if any(item["pon"] not in racks for item in pending):
+                raise Conflict("Pendência em porta fora do inventário. Sincronize a OLT.")
+            catalog["pending"] = [dict(pon=i["pon"], serial=i["serial"], rack=racks[i["pon"]]) for i in pending]
+            tx.execute("UPDATE olts SET catalog=? WHERE id=?", _encode(catalog), olt_id)
+            _track_pending(tx, olt_id, catalog["pending"], now_iso())
 
     def rx_series(self, olt_id, serial, period):
         with self.db.transaction() as tx:

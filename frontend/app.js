@@ -1,12 +1,13 @@
 import { $, html, render, date, brand, icon, iconButton, themeButton, option, empty } from './ui.js'
 import { dashboard, rxChart, periods } from './charts.js'
 import { prepare, titles, groups, roles, admin, needsAdmin, baseQuery, listing, results, matching, csvContent, onuDetails, onuTimeline } from './pages.js'
-import { login, newUser, disableUser, oltForm, oltBody, pendingKey, provision, planForm, planBody, suggest, preview } from './forms.js'
+import { login, newUser, disableUser, oltForm, oltBody } from './forms.js'
+import { pendingKey, provision, planForm, planBody, suggest, operationView, operationsList } from './provision.js'
 
 const root = $('#app'), dialog = $('#dialog')
 const state = {
   user:null, data:null, snapshot:null, page:'dashboard', olt:'', query:baseQuery(),
-  pending:'', chart:{}, rxPeriod:'24h', detailRow:null, failed:false, version:0, open:false, compact:false
+  pending:'', options:null, operation:null, chart:{}, rxPeriod:'24h', detailRow:null, failed:false, version:0, open:false, compact:false
 }
 const mobile = matchMedia('(max-width: 960px)')
 let lastInput = Date.now()
@@ -173,7 +174,7 @@ function paint() {
     $('#search').setSelectionRange(...cursor)
   }
   if ($('#optical-onu') && state.chart.onu) loadOpticalSeries()
-  if ($('#pending')?.value) loadIds()
+  if (page==='provision' && $('#plan')) { loadProvision(); loadOperations() }
 }
 async function update(manual=false) {
   if (!state.user) return
@@ -210,6 +211,8 @@ function route(target,query=baseQuery(),pending='') {
   state.open=false
   state.page=page
   state.pending=pending
+  state.operation=null
+  state.options=null
   state.query=query
   if (location.hash!=='#'+page) history.pushState(null,'','#'+page)
   window.scrollTo(0,0)
@@ -236,18 +239,36 @@ function redrawTable() {
 function activePending() {
   return state.data.pending.find(p=>pendingKey(p)===state.pending)
 }
-async function loadIds() {
-  const node=$('#plan'), row=activePending()
-  if (!row || !$('#pending').value) return node.replaceChildren()
-  const key=state.pending
-  node.textContent='Consultando IDs disponíveis…'
+async function loadProvision() {
+  const node=$('#plan')
+  if (!node) return
+  if (state.operation) return render(node,operationView(state.operation,state.user))
+  const row=activePending(), key=state.pending
+  if (!row) return node.replaceChildren()
+  node.textContent='Consultando catálogo e IDs disponíveis…'
   try {
-    const params=new URLSearchParams({olt_id:row.olt_id,pon:row.pon})
-    const {ids}=await api('available?'+params)
-    if (node.isConnected && key===state.pending) render(node,planForm(state.data,row,ids))
+    const options=await api('options?'+new URLSearchParams({olt_id:row.olt_id,pon:row.pon}))
+    if (!node.isConnected || key!==state.pending || state.operation) return
+    state.options=options
+    render(node,planForm(row,options,state.data.templates))
   } catch(e) {
     if (node.isConnected && key===state.pending) node.textContent=e.message
   }
+}
+async function loadOperations() {
+  const node=$('#operations')
+  if (!node || state.user.role==='viewer') return
+  try {
+    const items=await api('operations')
+    if (node.isConnected) render(node,operationsList(items))
+  } catch(e) { if (node.isConnected) node.textContent=e.message }
+}
+function showOperation(op) {
+  state.operation=op
+  const node=$('#plan')
+  if (!node) return
+  render(node,operationView(op,state.user))
+  loadOperations()
 }
 async function loadRx(row, node, period, scope) {
   if (!node) return
@@ -341,7 +362,7 @@ async function perform(button) {
     }
     case 'logout': await api('logout',{}); signIn(); break
     case 'refresh':
-      if ($('#simulate-form') && !window.confirm('Atualizar os dados e descartar o formulário de simulação?')) break
+      if ($('#draft-form') && !window.confirm('Atualizar os dados e descartar o formulário de autorização?')) break
       await update(true)
       break
     case 'close': dialog.close(); break
@@ -369,7 +390,32 @@ async function perform(button) {
       await update()
       break
     case 'simulate': route('provision',baseQuery(),pendingKey(row)); break
-    case 'restart': route('provision'); break
+    case 'pick':
+      state.pending=button.dataset.key
+      state.operation=null
+      paint()
+      $('#plan')?.scrollIntoView({block:'start'})
+      break
+    case 'discard': state.pending=''; state.operation=null; paint(); break
+    case 'discover': {
+      const result=await api('discover',{olt_id:button.dataset.olt})
+      toast(result.message)
+      state.snapshot=await api('overview')
+      state.data=prepare(state.snapshot,state.olt)
+      paint()
+      break
+    }
+    case 'use-combo': {
+      const combo=state.options?.models.find(m=>m.name===button.dataset.model)?.combos[Number(button.dataset.combo)]
+      const form=$('#draft-form')
+      if (!combo || !form) break
+      for (const key of ['template','vlan','user_vlan','upload','download']) form.elements[key].value=combo[key]
+      break
+    }
+    case 'open-op': showOperation(await api('operation?'+new URLSearchParams({op_id:button.dataset.op}))); $('#plan').scrollIntoView({block:'start'}); break
+    case 'cancel-op': showOperation(await api('cancel',{op_id:state.operation.op_id})); break
+    case 'run-op': showOperation(await api('run_simulation',{op_id:state.operation.op_id})); break
+    case 'check-op': showOperation(await api('check',{op_id:state.operation.op_id})); break
   }
 }
 
@@ -383,7 +429,7 @@ document.addEventListener('click',async event=>{
   }
   const button=event.target.closest('button[data-action]')
   if (!button || button.disabled) return
-  const guarded=['logout','sync'].includes(button.dataset.action)
+  const guarded=['logout','sync','discover','cancel-op','run-op','check-op'].includes(button.dataset.action)
   if (guarded) button.disabled=true
   try { await perform(button) } catch(e) { toast(e.message) }
   finally { if (guarded) button.disabled=false }
@@ -393,9 +439,6 @@ document.addEventListener('input',({target})=>{
     state.query.text=target.value
     state.query.page=1
     redrawTable()
-  }
-  if (target.form?.id==='simulate-form' && target.type!=='checkbox') {
-    target.form.querySelector('input[type=checkbox]').checked=false
   }
 })
 document.addEventListener('change',({target})=>{
@@ -414,10 +457,9 @@ document.addEventListener('change',({target})=>{
       loadOpticalSeries()
       break
     case 'page-size': state.query.size=Number(target.value); state.query.page=1; redrawTable(); break
-    case 'pending': state.pending=target.value; loadIds(); break
   }
-  if (target.form?.id==='simulate-form' && target.name==='model') {
-    render($('#suggestions'),html`${suggest(state.data.onus,activePending(),target.value)}`)
+  if (target.form?.getAttribute('id')==='draft-form' && target.name==='model') {
+    render($('#suggestions'),html`${suggest(state.options,target.value)}`)
   }
 })
 
@@ -433,9 +475,15 @@ document.addEventListener('submit',async event=>{
     if (endpoint==='login') {
       state.user=await api('login',fields)
       route(location.hash.slice(1))
-    } else if (endpoint==='simulate') {
-      const result=await api('simulate',planBody(activePending(),fields))
-      if (form.isConnected) render($('#plan'),preview(result))
+    } else if (endpoint==='draft') {
+      const operation=await api('draft',planBody(activePending(),fields))
+      if (form.isConnected) showOperation(operation)
+    } else if (endpoint==='approve') {
+      const operation=await api('approve',{op_id:state.operation.op_id,serial:fields.serial.trim().toUpperCase(),
+        commands_hash:state.operation.commands_hash,password:fields.password,accept_warnings:form.elements.accept_warnings?.checked===true})
+      showOperation(operation)
+    } else if (['resolve','attest'].includes(endpoint)) {
+      showOperation(await api(endpoint,{op_id:state.operation.op_id,note:fields.note}))
     } else if (['olts','users','disable'].includes(endpoint)) {
       await api(endpoint,endpoint==='olts' ? oltBody(form) : fields)
       dialog.close()

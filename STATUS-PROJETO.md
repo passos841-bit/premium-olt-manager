@@ -167,3 +167,28 @@ A Fase 15 estava concluída e salva (`309cdf9`). Nada foi refeito nem reimplanta
 **Pendências.** Crescimento por dia e mês (`premium storage`, a partir do segundo dia de registros). Primeira consolidação diária após a virada do dia UTC. Primeira limpeza do bruto em 7 dias. Conferir os 14 nomes repetidos.
 
 **Retomada.** O mesmo comando da Fase 15.
+
+## Fase 17 • Autorização segura de ONUs novas • 16/12/2026
+
+Implementada e publicada no painel local. READ_ONLY=true. Nenhuma escrita na OLT, nenhuma ONU autorizada, alterada ou reiniciada; VLANs, perfis, portas, MikroTik e VPN intocados. Fluxo, executor, proposta e condições em PROVISIONAMENTO.md.
+
+**Aproveitado.** Templates veip-v1, flow-v1 e flow-1ge-v1, validação de plans.py e reserva local. **Novo.** provisioning.py, zte/writer.py, simulador com escrita e falhas, migração 004, rotas, tela provision.js.
+
+**Decisões.** Canal de escrita inexistente para equipamento real, em vez de um botão desligado. Cadastro e serviço em sessões separadas com conferência entre elas. Sem write e sem rollback automático. Nenhum tráfego automático novo na OLT.
+
+**Evidências.**
+- Python: 155 testes, OK (32 de PostgreSQL ignorados na execução comum).
+- PostgreSQL isolado: 73 de 73 (integração, retenção e autorização, incluindo disputa paralela).
+- Frontend 13 de 13. browser.cjs: 18 telas e autorização completa (8 execuções seguidas sem falha após corrigir uma corrida no próprio teste). browser_real.cjs com cópia temporária destruída depois.
+- Migração 004 ensaiada em cópia do banco de produção em contêiner descartável: 17 tabelas idênticas, fora schema_changes; 3 novas.
+- Produção após publicar: 279 ONUs, ciclo óptico de 00:28 UTC ok (96 comandos, 118 s), sem erro no log. Executor de leitura recusou 19 de 19 comandos de escrita; rotas sem sessão recusadas. MCP: 16 ferramentas de leitor, somente leitura.
+- Skills: as 14 de skills-local lidas e aplicadas como critério.
+
+**Não exercitado em campo.** "Buscar agora" e a conferência da confirmação contra a OLT real; resposta `uncfg` com ONU pendente; prompts do modo de configuração.
+
+**Pendências.** As condições de PROVISIONAMENTO.md. Conferir os 14 nomes repetidos. Crescimento diário do histórico.
+
+**Retomada.**
+```sh
+cd /root/premium-olt-manager && docker compose ps && python3 -m unittest discover -v && node tests/frontend.test.mjs && node tests/browser.cjs
+```

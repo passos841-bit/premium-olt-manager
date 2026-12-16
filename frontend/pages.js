@@ -18,7 +18,7 @@ export const needsAdmin = key => ['backups','audit','users'].includes(key)
 export const canSimulate = user => ['admin','operator'].includes(user.role)
 export const admin = user => user.role==='admin'
 
-const labels = {
+const labels = { port:'Porta', first_seen:'Vista desde', last_seen:'Última vez', registered:'Serial já cadastrado',
   olt:'OLT', pon:'Porta GPON', rack:'Rack', shelf:'Shelf', slot:'Slot', admin:'Administrativo', configured:'Configurada', actual:'Real', status:'Estado',
   ports:'Portas', count:'Cadastradas', capacity:'Capacidade', working:'Operacionais', occupancy:'Ocupação', critical:'Sinal crítico', los:'LOS', dying:'DyingGasp',
   serial:'Serial', model:'Modelo', name:'Nome', description:'Descrição', vlan:'VLAN de rede', user_vlan:'User VLAN', used:'Em uso', physical_model:'Modelo físico',
@@ -37,7 +37,7 @@ const columns = {
   cards:'olt rack shelf slot configured actual ports status',
   ports:'olt rack pon admin count capacity occupancy working los dying critical',
   onus:'name serial model olt pon onu_id vlan state rx signal rx_at updated_at',
-  pending:'serial olt rack pon stale',
+  pending:'serial olt rack slot port pon first_seen last_seen registered stale',
   models:'name olt count', profiles:'name olt direction type fbw abw mbw sir pir cbs pbs',
   vlans:'vlan olt configured used count', templates:'name id description',
   monitor:'serial olt pon state signal rx rx_at olt_rx onu_tx olt_tx up_loss down_loss optical_at',
@@ -55,7 +55,7 @@ const explanations = {
   onus:'“Working” indica operação na rede GPON. A sessão PPPoE e a navegação precisam de verificação à parte.',
   monitor:'LOS indica perda de sinal óptico. DyingGasp pode indicar perda de alimentação ou desligamento.',
   profiles:'Taxas em kbps. Os perfis são lidos diretamente da OLT.',
-  pending:'A simulação requer uma ONU pendente e uma coleta atualizada. Todas as alterações reais estão bloqueadas.',
+  pending:'A autorização requer uma ONU pendente e uma coleta atualizada. Todas as alterações reais estão bloqueadas.',
   settings:'Os limites ópticos e a frequência de coleta são definidos por OLT. Credenciais SSH são administradas no servidor.',
   templates:'Versões disponíveis para simulação. A seleção precisa ser confirmada pelo operador.',
   backups:'Arquivos locais disponíveis no servidor. A restauração exige acesso administrativo ao servidor.',
@@ -85,7 +85,7 @@ const caption = (page,key) => isOnu(page) && key==='model' ? 'Tipo configurado' 
 function display(key,v) {
   if (blank(v)) return '—'
   if (typeof v==='boolean') return v ? 'Sim' : 'Não'
-  if (['at','updated_at','optical_at','rx_at','last_sync','last_optical','resolved_at'].includes(key)) return date(v)
+  if (['at','updated_at','optical_at','rx_at','last_sync','last_optical','resolved_at','first_seen','last_seen'].includes(key)) return date(v)
   if (key==='role' && Object.hasOwn(roles,v)) return roles[v]
   if (localized.has(key) && Object.hasOwn(values,v)) return values[v]
   if (typeof v==='number') return ['vlan','user_vlan','ssh_port','onu_id'].includes(key) ? String(v) : number(v)
@@ -116,6 +116,7 @@ export function prepare(snapshot, selected='') {
   }
   for (const key of ['backups','templates','users','audit']) data[key] = snapshot[key] || []
   data.settings = data.olts
+  data.simulated = snapshot.simulated === true
   data.onus.forEach(o => {
     const olt = byId.get(o.olt_id)
     const [shelf,slot] = o.pon.split('/')
@@ -188,7 +189,7 @@ function actionButtons(page, row, user, index) {
     case 'settings':
       return [admin(user) ? action('edit','Editar') : '',
               page==='olts' && canSimulate(user) && row.enabled && !row.syncing ? action('sync','Sincronizar') : '']
-    case 'pending': return canSimulate(user) && !row.stale ? action('simulate','Simular') : ''
+    case 'pending': return canSimulate(user) && !row.stale ? action('simulate','Autorizar') : ''
     case 'ports': return action('showPort','ONUs')
     case 'users': return row.active && user.username!==row.username ? action('disable','Desativar') : ''
     case 'monitor':

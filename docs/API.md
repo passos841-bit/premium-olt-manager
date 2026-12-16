@@ -15,6 +15,14 @@ Origem HTTPS do painel. O contrato dos objetos está em [contract.md](contract.m
 | GET /api/available | viewer | query olt_id e pon | ids livres, lista vazia em estado incerto |
 | POST /api/sync | operator | olt_id | coleta aceita para execução em segundo plano |
 | POST /api/simulate | operator | objeto plan completo | commands, message, read_only e reserva local |
+| POST /api/discover | operator | olt_id | busca avulsa de pendências (um comando de leitura) |
+| GET /api/options | operator | olt_id e pon | IDs livres, modelos e combinações em uso, VLANs e perfis |
+| GET /api/operations, /api/operation | operator | nenhuma ou op_id | autorizações e detalhe com comandos e auditoria |
+| POST /api/draft | operator | plano completo | prévia com reserva por 5 minutos |
+| POST /api/approve | admin | op_id, serial, commands_hash, password, accept_warnings | confirmação após leitura da OLT |
+| POST /api/run_simulation | admin | op_id | executa só no simulador; em produção responde 409 |
+| POST /api/check, /api/cancel | operator | op_id | verificação por leitura, cancelamento |
+| POST /api/resolve, /api/attest | admin | op_id e note | encerra falha parcial, registra conferência humana |
 | GET /api/users | admin | nenhuma | contas sem hashes |
 | POST /api/users | admin | username, password e role | confirmação |
 | POST /api/disable | admin | username | desativação e revogação |
