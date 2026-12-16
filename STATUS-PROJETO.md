@@ -192,3 +192,26 @@ Implementada e publicada no painel local. READ_ONLY=true. Nenhuma escrita na OLT
 ```sh
 cd /root/premium-olt-manager && docker compose ps && python3 -m unittest discover -v && node tests/frontend.test.mjs && node tests/browser.cjs
 ```
+
+## Fase 18 • Validação operacional da descoberta na AMARO • 16/12/2026
+
+READ_ONLY=true. Único comando novo enviado à OLT: `show gpon onu uncfg` (leitura). Nenhuma ONU autorizada; clientes, OLT, MikroTik e VPN intocados.
+
+**Correção antes do teste.** A exclusão de sessões valia só dentro do processo do painel. Adicionada trava por equipamento entre processos (premium/zte/driver.py), publicada no painel.
+
+**Método.** Mesmo manipulador de API, serviço e driver do painel, executados no container com banco em memória copiado do real e contas efêmeras. O botão não foi clicado com a conta real (a senha é só do administrador). O clique na tela foi testado no laboratório (browser.cjs).
+
+**Resultados em campo (UTC).**
+- 00:40:35 busca: HTTP 200 em 3,66 s (inclui conexão e login). OLT: `%Code 62310-GPONSRV`. OLT 0, painel 0. Estado vazio renderizado.
+- Repetição imediata: 409, nenhum comando. Leitor e sem CSRF: 403, nenhum comando.
+- 00:43:27 busca durante a coleta: esperou 16,4 s (espera e conexão), comando às 00:43:43,9, depois do fim da coleta. Total 19,9 s. Coleta ok, 43 comandos, 279 ONUs.
+- Amostragem de processos a cada 0,3 s por 7 min (1043 amostras): máximo de 1 sessão SSH; 4 sessões sem sobreposição.
+- Templates com catálogo real: veip-v1 19, flow-v1 28, flow-1ge-v1 25 comandos, todos recusados pelo terminal real; sem write.
+- Confirmação: operador 403; senha e serial errados 409 sem tocar na OLT; correta com serial sintético leu a OLT e recusou ("não aparece mais"), estado rejected, auditada. Execução em modo de produção: 409 READ_ONLY, sem comandos, evento "bloqueada". Senhas ausentes da auditoria.
+- Produção depois: 279 ONUs, provision_ops 0, reservas 0, sem erro no log.
+
+**Não validado.** Resposta `uncfg` com ONU pendente (serial, slot e porta só conferidos em laboratório e com lista vazia em campo), leitura das 16 portas na confirmação e prompts do modo de configuração.
+
+**Testes locais.** 157 Python (32 de PostgreSQL ignorados; os 73 de PostgreSQL da Fase 17 não foram repetidos porque o banco não mudou), 13 frontend, browser.cjs.
+
+**Retomada.** Quando houver ONU pendente, o administrador clica "Buscar agora" e a sessão seguinte compara serial, slot e porta. `cd /root/premium-olt-manager && docker compose ps && python3 -m unittest discover -v`

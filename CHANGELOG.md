@@ -45,3 +45,8 @@
 - Executor guardado, somente para o simulador, com conferência antes de enviar, proteção do ID de clientes existentes e interrupção em resposta inesperada. Escrita real inexistente; READ_ONLY=true.
 - Verificação posterior separando autorizada, GPON, óptica e internet. Reconciliação e resolução manual de falhas parciais.
 - A lista de ONUs pendentes passa a registrar primeira e última vez vista.
+
+## 0.4.1 • 16/12/2026
+
+- Trava por equipamento entre processos no driver SSH, com espera, para impedir sessões simultâneas fora do agendador.
+- Fase 18: descoberta de ONUs validada na C300 real em modo somente leitura.

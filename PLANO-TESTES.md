@@ -57,3 +57,7 @@ Depois da autorização de infraestrutura e do vínculo seguro, observar o prime
 ```sh
 PREMIUM_TEST_POSTGRES_URL=... python3 -m unittest tests.test_db_pg tests.test_retention tests.test_provisioning
 ```
+
+## Validação operacional (Fase 18)
+
+`tests.test_zte_driver.CrossProcessLock` prova a espera e a desistência com um segundo processo. Em campo: clicar "Buscar agora" com um administrador, comparar com `show gpon onu uncfg`, e repetir quando houver uma ONU pendente.

@@ -42,3 +42,7 @@ READ_ONLY=true continua obrigatório. Não há canal de escrita para equipamento
 | Confirmar, executar no simulador, encerrar pendência, registrar conferência de internet | admin |
 
 A confirmação exige serial digitado, hash da prévia e a senha do painel. Tentativas erradas usam o mesmo limite do login (5 em 15 minutos), portanto também bloqueiam novos logins dessa conta. A senha não é armazenada nem vai para a auditoria. Confirmar uma operação e "Buscar agora" abrem uma sessão SSH de leitura na OLT, nunca ao mesmo tempo que uma coleta. A auditoria de cada operação grava quem, quando, passo e resultado; os comandos aparecem pelo número e verbo.
+
+### Uma sessão por OLT (Fase 18)
+
+No painel, coleta, busca e confirmação se excluem (a segunda é recusada com "aguarde"). Entre processos do mesmo container, o driver mantém uma trava de arquivo por equipamento em /tmp: o segundo processo espera até 300 s e então desiste sem conectar. A trava não alcança o SmartOLT nem acessos manuais à OLT.

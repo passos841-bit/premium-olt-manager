@@ -3,10 +3,13 @@ import base64
 import hashlib
 from pathlib import Path
 import secrets
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from unittest import mock
 from unittest.mock import Mock, patch
 
 import pexpect
@@ -241,3 +244,40 @@ print("Permission denied")
         first.join(1)
         second.join(1)
         self.assertEqual(order, ["three", "one"])
+
+
+class CrossProcessLock(unittest.TestCase):
+    """Outro processo com sessão aberta no mesmo equipamento: esperar, nunca conectar junto."""
+
+    HOLD = ("import sys, time\nfrom pathlib import Path\nfrom premium.zte import driver\n"
+            "driver._LOCK_DIR = Path(sys.argv[1])\n"
+            "with driver._turn(('192.0.2.1', 22)):\n    print('presa', flush=True)\n    sys.stdin.readline()\n")
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patcher = mock.patch.object(driver, "_LOCK_DIR", Path(folder.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.other = subprocess.Popen([sys.executable, "-c", self.HOLD, folder.name], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, text=True, cwd=Path(__file__).parents[1])
+        self.addCleanup(self.other.communicate, "\n", 10)
+        self.assertEqual(self.other.stdout.readline().strip(), "presa")
+
+    def test_waits_for_the_other_process_and_then_proceeds(self):
+        def release():
+            self.other.stdin.write("\n")
+            self.other.stdin.flush()
+
+        threading.Timer(0.6, release).start()
+        started = time.monotonic()
+        with driver._turn(("192.0.2.1", 22)):
+            self.assertGreaterEqual(time.monotonic() - started, 0.5)
+
+    def test_gives_up_without_connecting_and_other_devices_are_free(self):
+        with mock.patch.object(driver, "_LOCK_WAIT", 0.4):
+            with self.assertRaisesRegex(driver.DeviceError, "não terminou"):
+                with driver._turn(("192.0.2.1", 22)):
+                    self.fail("abriu sessão simultânea")
+            with driver._turn(("192.0.2.2", 22)):
+                pass

@@ -1,7 +1,9 @@
 """Terminal de leitura. O único consumidor dos dados brutos é o coletor."""
 import base64
+import fcntl
 import hashlib
 import ipaddress
+import os
 import re
 import threading
 import time
@@ -33,6 +35,9 @@ _PASSWORD = re.compile(r"(?i)(?:^|\n|[^\s]+@[^\s]+'s )[ \t]*password\s*:[ \t]*\Z
 _QUEUE = threading.Condition()
 _TICKETS: dict[tuple, deque] = {}
 _LIMIT = threading.BoundedSemaphore(2)
+# Entre processos do mesmo container (painel, CLI, diagnósticos): um arquivo por equipamento.
+_LOCK_DIR = Path("/tmp")
+_LOCK_WAIT = 300.0
 
 
 class DeviceError(RuntimeError):
@@ -48,6 +53,29 @@ class _RetryRead(DeviceError):
 
 
 @contextmanager
+def _device_lock(device):
+    """Espera a sessão de outro processo terminar. Liberada pelo sistema se o processo morrer."""
+    name = hashlib.sha256(f"{device[0]}:{device[1]}".encode()).hexdigest()[:16]
+    try:
+        handle = os.open(_LOCK_DIR / f"premium-olt-{name}.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        raise DeviceError("Trava de sessão da OLT indisponível.") from None
+    try:
+        deadline = time.monotonic() + _LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise DeviceError("Outra sessão com a OLT não terminou a tempo.") from None
+                time.sleep(0.2)
+        yield
+    finally:
+        os.close(handle)
+
+
+@contextmanager
 def _turn(device):
     ticket = object()
     with _QUEUE:
@@ -55,7 +83,7 @@ def _turn(device):
         queue.append(ticket)
         _QUEUE.wait_for(lambda: queue[0] is ticket)
     try:
-        with _LIMIT:
+        with _LIMIT, _device_lock(device):
             yield
     finally:
         with _QUEUE:

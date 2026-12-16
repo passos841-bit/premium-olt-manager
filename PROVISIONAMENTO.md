@@ -152,7 +152,7 @@ Objetivo único: cadastrar **uma** ONU nova, identificada e aprovada antes. Nada
 1. Autorização escrita e específica do administrador: OLT, serial, porta, ID, modelo, template, VLAN, user VLAN, perfis, nome e janela.
 2. O canal real da proposta implementado, testado e aprovado. Hoje ele não existe.
 3. Respostas reais da C300 capturadas em sessão acompanhada: prompts `(config)#`, `(config-if)#` e `(gpon-onu-mng)#`, retorno do comando `onu`, formato de erro. No simulador são suposições.
-4. "Buscar agora" e a conferência da confirmação exercitadas na OLT real com uma ONU pendente. Até 16/12/2026 a lista real esteve vazia nos testes, então o formato preenchido de `uncfg` não foi validado em campo.
+4. "Buscar agora" e a conferência da confirmação exercitadas na OLT real com uma ONU pendente. Na Fase 18 (16/12/2026) a busca e a recusa da confirmação foram validadas com lista vazia; o formato preenchido de `uncfg` e a leitura das 16 portas na confirmação ainda não foram validados em campo.
 5. ONU de teste própria (não de cliente), em modelo, template, VLAN e perfis já em uso na mesma porta, com user VLAN igual à VLAN e nenhum aviso na prévia.
 6. Ninguém autorizando ONUs no SmartOLT ou no terminal durante a janela, e decisão sobre como o SmartOLT tratará a ONU criada por fora.
 7. Cópia da configuração da OLT feita pelo administrador antes, e acesso de terminal disponível durante a operação.
