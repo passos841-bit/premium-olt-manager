@@ -77,9 +77,8 @@ def credentials(olt, root=Path(os.getenv("DEVICE_SECRETS", SECRETS))):
 
 def database_url():
     mode = os.getenv("READ_ONLY", "true").strip().lower()
-    if mode != "true" and not (mode == "false" and writegate.configured()):
-        raise RuntimeError("Use READ_ONLY=true. Escrita exige o alvo autorizado no código em "
-                           "PREMIUM_WRITE_TARGET e PREMIUM_WRITE_UNTIL em até 4 horas.")
+    if mode != "true" and not (mode == "false" and writegate.olts()):
+        raise RuntimeError("Use READ_ONLY=true, ou READ_ONLY=false com PREMIUM_WRITE_OLTS.")
     if os.getenv("PREMIUM_POSTGRES") == "1":
         password = quote(secret(SECRETS / "app_db"), safe="")
         return f"postgresql://premium:{password}@db:5432/premium"

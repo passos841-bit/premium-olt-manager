@@ -56,12 +56,11 @@ services:
     <<: *app
     restart: unless-stopped
     init: true
-    # Só o painel pode receber escrita. Sem variáveis no comando, sobe somente leitura.
+    # Só o painel escreve na OLT (modo operacional). READ_ONLY=true no comando desliga a escrita.
     environment:
       <<: *env
-      READ_ONLY: "${READ_ONLY:-true}"
-      PREMIUM_WRITE_TARGET: "${PREMIUM_WRITE_TARGET:-}"
-      PREMIUM_WRITE_UNTIL: "${PREMIUM_WRITE_UNTIL:-}"
+      READ_ONLY: "${READ_ONLY:-false}"
+      PREMIUM_WRITE_OLTS: "${PREMIUM_WRITE_OLTS:-amaro}"
     depends_on:
       db: {condition: service_healthy}
     networks: [database, management]

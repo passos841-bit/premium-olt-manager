@@ -1,3 +1,7 @@
+## Modo operacional (vigente desde 16/12/2026)
+
+Substitui o que abaixo trata de alvo único, janela temporária e liberação pelo servidor. A escrita existe para as OLTs em `PREMIUM_WRITE_OLTS`. Cada operação exige conta de administrador, backup por leitura, serial e senha; vale para um único equipamento e uma lista fechada de comandos. Resposta não esperada interrompe. Sem `write`, sem terminal livre, sem lote. `READ_ONLY=true` desliga a escrita.
+
 # Segurança da operação
 
 ## Regras efetivas

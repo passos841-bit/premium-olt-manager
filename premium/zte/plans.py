@@ -3,7 +3,6 @@ import re
 
 from .parsers import SERIAL, TOKEN, interface, omci, port_config
 
-PROTECTED = frozenset({"INVP0000A002", "MSTC0000A003"})
 TEMPLATES = ("veip-v1", "flow-v1", "flow-1ge-v1")
 
 
@@ -32,7 +31,6 @@ def _validate(plan, snapshot):
            "Uma ONT-1GE não comporta quatro portas Ethernet.")
     pon, serial = plan["pon"], plan["serial"]
     _check(pon.startswith(f'{plan["shelf"]}/{plan["slot"]}/'), "Porta incompatível com shelf/slot.")
-    _check(serial not in PROTECTED, "Serial de referência já autorizado.")
     collections = ("ports", "onus", "pending", "models", "profiles", "vlans")
     _check(all(isinstance(snapshot.get(k), list) for k in collections), "Inventário incompleto.")
     _check(not snapshot.get("partial") and not snapshot.get("stale"), "Inventário desatualizado.")

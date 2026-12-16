@@ -39,16 +39,19 @@ class Flow(base.Base):
         maintenance_lab(self.svc, "TEST00000008", "1/8/2", 8, "vizinha.lab")
 
     def confirm(self, op, **changes):
-        data = dict(op_id=op["op_id"], serial=op["serial"], onu_id=op["onu_id"], commands_hash=op["commands_hash"],
-                    password=self.secret["admin"], accept_outage=True)
-        return self.flow.approve(ADMIN, dict(data, **changes), "lab")
+        """Os dados que o navegador envia para executar ou retomar."""
+        data = dict(op_id=op["op_id"], serial=op["serial"], commands_hash=op["commands_hash"],
+                    password=self.secret["admin"])
+        return dict(data, **changes)
 
     def run_op(self, faults=None, op=None):
-        op = op or self.confirm(self.flow.prepare(ADMIN, self.target))
-        self.flow.release(op["op_id"], op["serial"])
+        op = op or self.flow.prepare(ADMIN, self.target)
         self.channel.faults, self.channel._lost, self.channel._mode = dict(faults or {}), False, "ZXAN#"
         self.channel.sent.clear()
-        return self.flow.execute(ADMIN, op["op_id"])
+        return self.flow.run(ADMIN, self.confirm(op), "lab")
+
+    def prepare(self, kind, **extra):
+        return self.flow.prepare(ADMIN, dict(self.target, kind=kind, **extra))
 
     def configuration(self):
         return {k: v for k, v in self.channel.responses.items() if "running-config" in k or "running config" in k}
@@ -93,7 +96,7 @@ class Cases:
     def test_anything_outside_the_template_means_no_backup(self):
         key = "show running-config interface gpon-onu_1/8/2:7"
         original = self.channel.responses[key]
-        for extra in (" service-port 2 vport 1 user-vlan 20 vlan 20", " qualquer linha nova"):
+        for extra in (" comando-desconhecido 1", " qualquer linha nova"):
             self.channel.responses[key] = original.replace("\n!", f"\n{extra}\n!")
             with self.assertRaisesRegex(Conflict, "Restauração integral|Leitura incompleta"):
                 self.flow.prepare(ADMIN, self.target)
@@ -108,33 +111,74 @@ class Cases:
             with self.assertRaises((Conflict, ValueError)):
                 self.flow.prepare(ADMIN, dict(self.target, **wrong))
         op = self.flow.prepare(ADMIN, self.target)
-        with self.assertRaisesRegex(Conflict, "um equipamento"):
-            self.flow.prepare(ADMIN, dict(self.target, serial="TEST00000008", onu_id=8))
-        self.assertNotIn(7, self.svc.inventory.available("amaro", "1/8/2"))
-        for changes in (dict(serial="TEST00000008"), dict(onu_id=8), dict(commands_hash="0" * 64),
-                        dict(accept_outage=False), dict(password="errada-errada-0000")):
+        with self.assertRaisesRegex(Conflict, "em aberto"):
+            self.flow.prepare(dict(username="outro", role="admin"), self.target)
+        other = self.flow.prepare(ADMIN, dict(self.target, serial="TEST00000008", onu_id=8))
+        self.assertEqual(other["state"], "preview")  # outra ONU não fica bloqueada
+        for changes in (dict(serial="TEST00000008"), dict(commands_hash="0" * 64),
+                        dict(password="errada-errada-0000")):
             with self.assertRaises(Conflict):
-                self.confirm(op, **changes)
+                self.flow.run(ADMIN, self.confirm(op, **changes), "lab")
         self.assertEqual(self.flow.get(op["op_id"])["state"], "preview")
         self.assertEqual(self.channel.sent, [])
 
-    def test_release_is_single_use_bound_and_expires(self):
-        op = self.flow.prepare(ADMIN, self.target)
-        with self.assertRaisesRegex(Conflict, "Confirme"):
-            self.flow.release(op["op_id"], TARGET)
-        op = self.confirm(op)
-        with self.assertRaisesRegex(Conflict, "Sem liberação"):
-            self.flow.execute(ADMIN, op["op_id"])
-        with self.assertRaisesRegex(Conflict, "Serial"):
-            self.flow.release(op["op_id"], "TEST00000008")
-        self.flow.release(op["op_id"], TARGET)
-        with mock.patch("premium.release.time.time", return_value=time.time() + 601):
-            with self.assertRaises(Conflict):
-                self.flow.execute(ADMIN, op["op_id"])
-        self.assertEqual(self.channel.sent, [])
+    def test_remove_keeps_the_backup_and_restore_brings_the_onu_back(self):
+        original, neighbor = self.configuration(), self.neighbor()
+        done = self.run_op(op=self.prepare("remove"))
+        self.assertEqual(done["state"], "completed", done["result"])
+        self.assertEqual(self.channel.sent, ["configure terminal", "interface gpon-olt_1/8/2", "no onu 7",
+                                             "exit", "end"])
+        self.assertNotIn(7, [o["onu_id"] for o in self.svc.inventory.snapshot("amaro")["onus"]
+                             if o["pon"] == "1/8/2" and o["present"]])
+        self.assertTrue([x for x in self.flow.listing() if x["op_id"] == done["op_id"]][0]["restorable"])
+        back = self.run_op(op=self.prepare("restore", source=done["op_id"]))
+        self.assertEqual(back["state"], "completed", back["result"])
+        self.assertEqual(self.neighbor(), neighbor)
+        self.assertEqual(sorted(self.configuration()), sorted(original))
+        self.assertFalse(any(x["restorable"] for x in self.flow.listing()))
+
+    def test_rename_speed_and_reboot_touch_only_the_selected_onu(self):
+        neighbor = self.neighbor()
+        renamed = self.run_op(op=self.prepare("rename", params=dict(name="Casa  Nova", description="")))
+        self.assertEqual(renamed["state"], "completed", renamed["result"])
+        self.assertEqual(self.channel.sent, ["configure terminal", "interface gpon-onu_1/8/2:7", "name Casa Nova",
+                                             "exit", "end"])
+        with self.assertRaises(ValueError):
+            self.prepare("rename", params=dict(name="x;write"))
+        with self.assertRaises(ValueError):
+            self.prepare("speed", params=dict(upload="INEXISTENTE", download="SMARTOLT-1G-DOWN"))
+        speed = self.run_op(op=self.prepare("speed", params=dict(upload="SMARTOLT-1G-UP",
+                                                                  download="SMARTOLT-1G-DOWN")))
+        self.assertEqual((speed["state"], self.channel.sent), ("completed", []))  # já estava assim
+        with mock.patch.object(replacer.execute, "__kwdefaults__", dict(restore_only=False, sleep=lambda s: None)):
+            rebooted = self.run_op(op=self.prepare("reboot"))
+        self.assertEqual(rebooted["state"], "completed", rebooted["result"])
+        self.assertEqual(self.channel.sent, ["configure terminal", "pon-onu-mng gpon-onu_1/8/2:7", "reboot", "end"])
+        self.assertEqual(self.neighbor(), neighbor)
+
+    def test_wrapped_lines_of_a_flow_onu_are_rebuilt(self):
+        long = "security-mgmt 998 state enable mode forward ingress-type lan protocol web https"
+        raw = ("pon-onu-mng gpon-onu_1/8/2:7\n" + ("  " + long)[:80] + "\n" + ("  " + long)[80:]
+               + "\n  wifi disable\n!")
+        self.assertEqual(replacer.block(raw, "pon-onu-mng gpon-onu_1/8/2:7"), [long, "wifi disable"])
+
+    def test_interrupted_authorization_can_be_resumed(self):
+        flow = self.svc.provisioning
+        draft = flow.draft(ADMIN, base.plan())
+        flow.approve(ADMIN, dict(op_id=draft["op_id"], serial=draft["serial"], password=self.secret["admin"],
+                                 commands_hash=draft["commands_hash"], accept_warnings=True), "lab")
+        self.channel.faults = {8: "error"}  # depois do cadastro
+        self.channel.sent.clear()
+        stopped = flow.execute(ADMIN, draft["op_id"])
+        self.assertEqual(stopped["state"], "partial", stopped["result"])
+        pending = self.flow.get(self.flow.listing()[0]["op_id"])
+        done = self.run_op(op=pending)
+        self.assertEqual(done["state"], "completed", done["result"])
+        self.assertFalse(any(c.startswith(("no onu", "onu ")) for c in self.channel.sent))
+        self.assertEqual(flow.get(draft["op_id"])["state"], "resolved")
 
     def test_configuration_changed_after_confirmation_sends_nothing(self):
-        op = self.confirm(self.flow.prepare(ADMIN, self.target))
+        op = self.flow.prepare(ADMIN, self.target)
         key = "show running-config interface gpon-onu_1/8/2:7"
         self.channel.responses[key] = self.channel.responses[key].replace("description none", "description outra")
         done = self.run_op(op=op)
@@ -158,8 +202,8 @@ class Cases:
                     continue
                 self.channel._lost = False
                 self.flow.check(ADMIN, done["op_id"])
-                again = self.confirm(self.flow.get(done["op_id"]))
-                self.assertEqual(again["state"], "recovery")
+                again = self.flow.get(done["op_id"])
+                self.assertIn(again["state"], ("partial", "uncertain"))
                 restored = self.run_op(op=again)
                 self.assertEqual(restored["state"], "completed", (label, restored["result"]))
                 self.assertEqual(replacer.observe(self.channel, done["backup"], PORTS)["situation"], "original", label)
@@ -191,13 +235,13 @@ class Cases:
         self.channel._lost = False
         self.channel.install("1/8/2", 7, "TEST00000099", [], [])
         self.flow.check(ADMIN, done["op_id"])
-        again = self.run_op(op=self.confirm(self.flow.get(done["op_id"])))
+        again = self.run_op(op=self.flow.get(done["op_id"]))
         self.assertEqual((again["state"], self.channel.sent), ("partial", []))
         self.assertEqual(self.flow.resolve(ADMIN, done["op_id"], "tratado manualmente no terminal")["state"], "resolved")
 
     def test_restart_turns_running_into_uncertain(self):
-        op = self.confirm(self.flow.prepare(ADMIN, self.target))
-        self.flow._state(op["op_id"], "approved", "executing")
+        op = self.flow.prepare(ADMIN, self.target)
+        self.flow._state(op["op_id"], "preview", "executing")
         self.flow.recover()
         self.assertEqual(self.flow.get(op["op_id"])["state"], "uncertain")
 
@@ -230,10 +274,6 @@ class Background(TestCase):
         gate.set()
         done = wait(self.flow, first)
         self.assertEqual((done["state"], done["done"], done["total"]), ("done", done["total"], done["total"]))
-        commands = len(self.channel.commands)
-        repeated = self.flow.start_prepare(ADMIN, self.target)
-        self.assertEqual((repeated["state"], repeated["op_id"], len(self.channel.commands)),
-                         ("done", done["op_id"], commands))
         self.assertEqual(len(self.flow.listing()), 1)
 
     def test_waits_for_the_collection_instead_of_refusing(self):
@@ -260,13 +300,12 @@ class Background(TestCase):
     def test_password_is_checked_before_the_background_read(self):
         secret = account(self.svc, "admin")["password"]
         op = self.flow.prepare(ADMIN, self.target)
-        data = dict(op_id=op["op_id"], serial=TARGET, onu_id=7, commands_hash=op["commands_hash"],
-                    password="errada-errada-0000", accept_outage=True)
+        data = dict(op_id=op["op_id"], serial=TARGET, commands_hash=op["commands_hash"], password="errada-errada-0000")
         with self.assertRaisesRegex(Conflict, "Senha"):
-            self.flow.start_approve(ADMIN, data, "lab")
+            self.flow.start_run(ADMIN, data, "lab")
         self.assertEqual(self.flow.jobs.active(), [])
-        job = wait(self.flow, self.flow.start_approve(ADMIN, dict(data, password=secret), "lab"))
-        self.assertEqual((job["state"], self.flow.get(op["op_id"])["state"]), ("done", "approved"))
+        job = wait(self.flow, self.flow.start_run(ADMIN, dict(data, password=secret), "lab"))
+        self.assertEqual((job["state"], self.flow.get(op["op_id"])["state"]), ("done", "completed"), job)
 
 
 class Guard(TestCase):
@@ -287,14 +326,12 @@ class Guard(TestCase):
                 replacer.guard("no onu 7", backup, phase)
         with self.assertRaises(writer.Refused):
             replacer.execute(object(), backup, PORTS, print)
-        with self.assertRaisesRegex(writer.Refused, "protegido"):
-            replacer.capture(lab.provisioning.channel("amaro"), "1/8/1", 48, "INVP0000A002", PORTS)
 
 
 class Production(TestCase):
-    """Serviço de produção com leitor de fixtures: backup e confirmação sim, escrita nunca."""
+    """Serviço de produção em modo somente leitura: backup sim, escrita nunca."""
 
-    def test_backup_and_confirmation_read_only_and_release_does_not_enable_writing(self):
+    def test_read_only_mode_prepares_but_never_writes(self):
         lab = base.laboratory()
         target = maintenance_lab(lab)
         fake = lab.provisioning.channel("amaro")
@@ -310,21 +347,13 @@ class Production(TestCase):
         with mock.patch("premium.zte.session", session), mock.patch.object(
                 svc.scheduler, "load", return_value=({}, "", "")), mock.patch.dict("os.environ", {"READ_ONLY": "true"}):
             fake.sent.clear()
-            flow = svc.replacement
-            op = flow.prepare(ADMIN, target)
-            op = flow.approve(ADMIN, dict(op_id=op["op_id"], serial=TARGET, onu_id=7, password=secret,
-                                          commands_hash=op["commands_hash"], accept_outage=True), "lab")
-            with self.assertRaisesRegex(Conflict, "não autorizada"):
-                flow.release(op["op_id"], TARGET)  # não é o equipamento autorizado no código
-            with mock.patch("premium.writegate.AUTHORIZED", ("amaro", TARGET, "1/8/2", 7)):
-                flow.release(op["op_id"], TARGET)
-                with self.assertRaisesRegex(Blocked, "READ_ONLY"):
-                    flow.execute(ADMIN, op["op_id"])
+            op = svc.replacement.prepare(ADMIN, target)
+            with self.assertRaisesRegex(Blocked, "READ_ONLY"):
+                svc.replacement.run(ADMIN, dict(op_id=op["op_id"], serial=TARGET, password=secret,
+                                                commands_hash=op["commands_hash"]), "lab")
         self.assertEqual(fake.sent, [])
         self.assertTrue(all(c.startswith("show ") for c in fake.commands))
         self.assertFalse(op["executable"])
-        with self.assertRaises(Blocked):
-            svc.provisioning.channel("amaro")
 
 
 class Http(TestCase):
@@ -338,13 +367,10 @@ class Http(TestCase):
                                body=json.dumps(dict(username=role, password=secret)).encode())
             headers[role] = {"content-type": "application/json", "cookie": f"{COOKIE}={reply.cookie}",
                              "x-csrf-token": reply.data["csrf"]}
-        body = json.dumps(target).encode()
+        body = json.dumps(dict(target, kind="reprovision", params={}, source="")).encode()
         self.assertEqual(api.handle("POST", "replace_start", headers["operator"], "lab", body=body).status, 403)
         self.assertEqual(api.handle("GET", "replacements", headers["operator"], "lab").status, 403)
         self.assertEqual(api.handle("GET", "replacement_jobs", headers["operator"], "lab").status, 403)
-        old = api.handle("POST", "replace_prepare", headers["admin"], "lab", body=body)
-        self.assertEqual(old.status, 409)  # aba aberta antes da atualização
-        self.assertIn("Recarregue", old.data["detail"])
         started = api.handle("POST", "replace_start", headers["admin"], "lab", body=body)
         self.assertEqual(started.status, 200, started.data)
         job = wait(svc.replacement, started.data)

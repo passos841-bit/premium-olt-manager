@@ -55,7 +55,7 @@ const explanations = {
   onus:'“Working” indica operação na rede GPON. A sessão PPPoE e a navegação precisam de verificação à parte.',
   monitor:'LOS indica perda de sinal óptico. DyingGasp pode indicar perda de alimentação ou desligamento.',
   profiles:'Taxas em kbps. Os perfis são lidos diretamente da OLT.',
-  pending:'A autorização requer uma ONU pendente e uma coleta atualizada. Todas as alterações reais estão bloqueadas.',
+  pending:'A autorização requer uma ONU pendente e uma coleta atualizada.',
   settings:'Os limites ópticos e a frequência de coleta são definidos por OLT. Credenciais SSH são administradas no servidor.',
   templates:'Versões disponíveis para simulação. A seleção precisa ser confirmada pelo operador.',
   backups:'Arquivos locais disponíveis no servidor. A restauração exige acesso administrativo ao servidor.',
@@ -123,6 +123,7 @@ export function prepare(snapshot, selected='') {
     o.shelf = Number(shelf)
     o.slot = Number(slot)
     o.key = [o.olt_id,o.serial].join(':')
+    o.identificador = `${o.pon}:${o.onu_id}`
     o.networkVlans = [...new Set([o.vlan, ...(o.services || []).map(s=>s.vlan)].filter(Number.isInteger))]
     o.mappings = (o.services || []).map(s=>`${s.user_vlan ?? '—'} → ${s.vlan ?? '—'}`).join(', ')
     if (o.stale || olt.status!=='online') {
@@ -193,7 +194,7 @@ function actionButtons(page, row, user, index) {
     case 'ports': return action('showPort','ONUs')
     case 'users': return row.active && user.username!==row.username ? action('disable','Desativar') : ''
     case 'monitor':
-    case 'onus': return action('details','Detalhes')
+    case 'onus': return action('details',admin(user) ? 'Gerenciar' : 'Detalhes')
     default: return ''
   }
 }
@@ -227,7 +228,7 @@ export function listing(page, query, rows, user) {
   return html`${explanations[page] ? html`<p class="sub">${explanations[page]}</p>` : null}
   <section class="card list">
     <div class="toolbar">
-      <label class="search">${icon('search',16)}<input type="search" id="search" aria-label="Pesquisar" placeholder="${isOnu(page)?'Nome, serial ou porta…':'Pesquisar…'}" value="${query.text}"></label>
+      <label class="search">${icon('search',16)}<input type="search" id="search" aria-label="Pesquisar" placeholder="${isOnu(page)?'Nome, serial, porta ou porta:ID…':'Pesquisar…'}" value="${query.text}"></label>
       ${(filters[page] || []).map(k=>{
         const values = new Set(rows.flatMap(r=>filterValues(r,k)))
         const opts = [...values].sort((a,b)=>String(a).localeCompare(String(b),'pt-BR',{numeric:true}))

@@ -210,8 +210,9 @@ class SimulatedChannel(SimulatedOLT):
     def _append(self, key, header, line):
         body = self.responses.get(key, header + "\n!").removesuffix("!")
         word = line.split()[0]
-        if word in ("name", "description"):  # a C300 substitui, não acumula
-            body = "".join(x for x in body.splitlines(True) if x.split()[:1] != [word])
+        for head in ("name ", "description ", "tcont 1 profile ", "gemport 1 traffic-limit downstream "):
+            if line.startswith(head):  # a C300 substitui, não acumula
+                body = "".join(x for x in body.splitlines(True) if not x.strip().startswith(head))
         self.responses[key] = f"{body} {line}\n!"
 
     def _register(self, pon, onu_id, model, serial):

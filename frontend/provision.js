@@ -18,8 +18,8 @@ export function provision(data,user,chosen='') {
   const online = data.olts.filter(o=>o.status==='online')
   return html`<p class="info">${icon('lock',16)} ${data.simulated
       ? 'Laboratório: a execução acontece somente no simulador.'
-      : data.read_only===false ? 'ESCRITA HABILITADA somente para a ONU de teste autorizada no servidor.'
-      : 'READ_ONLY=true: é possível preparar e confirmar, mas nenhuma configuração é enviada à OLT.'}</p>
+      : user.read_only===false ? 'Modo operacional real: o que for confirmado é aplicado na OLT, sem write.'
+      : 'Somente leitura: é possível preparar e confirmar, mas nada é enviado à OLT.'}</p>
   <section class="card setup"><div class="section-head"><h2>ONUs não autorizadas</h2>
       <div>${online.map(o=>html`<button type="button" class="small" data-action="discover" data-olt="${o.id}">Buscar agora · ${o.name}</button>`)}</div></div>
     ${data.pending.length ? html`<div class="table-scroll"><table aria-label="ONUs não autorizadas">
@@ -141,13 +141,10 @@ export function operationView(op, user) {
       : html`<p class="info">A confirmação precisa ser feita por um administrador. A prévia expira em 5 minutos.</p>
         <button type="button" data-action="cancel-op">Cancelar prévia</button>`) : null}
     ${op.state==='approved' ? html`<div class="confirm">
-      <p>${op.released ? `Liberação temporária ativa até ${date(new Date(op.release_until*1000).toISOString())}.`
-        : 'Para executar falta a liberação temporária, criada somente no servidor (uso único, este equipamento, 10 minutos):'}</p>
-      ${op.released ? null : html`<pre>docker compose exec panel python -m premium release ${op.op_id}</pre>`}
+      <p>Confirmada. Nada foi enviado ainda.</p>
       <footer class="form-footer"><button type="button" data-action="cancel-op">Cancelar</button>
-        <button type="button" data-action="open-op" data-op="${op.op_id}">Atualizar</button>
-        ${!op.executable ? html`<p class="info">${icon('lock',16)} Execução bloqueada por READ_ONLY=true. Nenhuma alteração foi feita na OLT.</p>`
-          : admin(user) ? html`<button type="button" class="primary" data-action="run-op">Executar no simulador</button>` : null}</footer></div>` : null}
+        ${!op.executable ? html`<p class="info">${icon('lock',16)} Sistema em modo somente leitura.</p>`
+          : admin(user) ? html`<button type="button" class="primary" data-action="run-op">${op.simulated ? 'Executar no simulador' : 'Aplicar na OLT'}</button>` : null}</footer></div>` : null}
     <div id="plan-job" role="status" aria-live="polite"></div>
     ${verification(op.state==='authorized' ? op.result.verification : op.result.reconciliation, op.result.internet_attested)}
     ${['authorized','partial','uncertain'].includes(op.state) ? html`<button type="button" data-action="check-op">${open?'Reconciliar por leitura':'Verificar novamente'}</button>` : null}

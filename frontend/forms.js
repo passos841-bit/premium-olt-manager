@@ -45,7 +45,7 @@ export function login() {
         <span class="secret"><input type="password" id="login-password" required maxlength="128" autocomplete="current-password" name="password">${iconButton('reveal','Mostrar senha','eye')}</span>
         ${error}
         <button type="submit" class="primary">Entrar no painel ${icon('arrow')}</button>
-        <small>${icon('audit',16)} OLT protegida em modo somente leitura</small>
+        <small>${icon('audit',16)} Operações confirmadas com senha e registradas</small>
       </form>
     </section>
   </main>`

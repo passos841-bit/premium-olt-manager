@@ -3,7 +3,7 @@ import { dashboard, rxChart, periods } from './charts.js'
 import { prepare, titles, groups, roles, admin, needsAdmin, baseQuery, listing, results, matching, csvContent, onuDetails, onuTimeline } from './pages.js'
 import { login, newUser, disableUser, oltForm, oltBody } from './forms.js'
 import { pendingKey, provision, planForm, planBody, suggest, operationView, operationsList } from './provision.js'
-import { replacementView, replacementsList, jobView } from './maintenance.js'
+import { replacementView, replacementsList, jobView, onuActions, renameForm, speedForm, liveView } from './maintenance.js'
 
 const root = $('#app'), dialog = $('#dialog')
 const state = {
@@ -113,7 +113,8 @@ function header() {
     <div class="scope">${icon('olt',17)}<select id="scope" aria-label="Selecionar OLT" ${['users','audit','backups','templates'].includes(page)?'disabled':''}>
       ${option('','Todas as OLTs',olt)}${snapshot?.olts.map(o=>option(o.id,o.name,olt))}
     </select></div>
-    <span class="push readonly">${icon('lock',15)}Somente leitura</span>
+    ${state.user?.read_only===false ? html`<span class="push operational">${icon('power',15)}MODO OPERACIONAL REAL</span>`
+      : html`<span class="push readonly">${icon('lock',15)}Somente leitura</span>`}
     <span class="right-icons">
       ${iconButton('refresh','Atualizar painel')}
       ${themeButton()}
@@ -183,6 +184,7 @@ function paint() {
   }
   if ($('#optical-onu') && state.chart.onu) loadOpticalSeries()
   if (page==='provision' && $('#plan')) { loadProvision(); loadOperations(); loadReplacements() }
+  autoDiscover()
 }
 async function update(manual=false) {
   if (!state.user) return
@@ -272,9 +274,9 @@ async function loadOperations() {
   } catch(e) { if (node.isConnected) node.textContent=e.message }
 }
 async function loadReplacements() {
+  if (state.replacement && $('#replacement')) render($('#replacement'),replacementView(state.replacement))
   const node=$('#replacements')
   if (!node) return
-  if (state.replacement) render($('#replacement'),replacementView(state.replacement))
   try {
     const [items,jobs]=await Promise.all([api('replacements'),api('replacement_jobs')])
     if (node.isConnected) render(node,replacementsList(items))
@@ -283,9 +285,26 @@ async function loadReplacements() {
 }
 function showReplacement(op) {
   state.replacement=op
-  if ($('#replacement')) loadReplacements()
+  if (!$('#replacement')) modal('Operação na ONU',html`<div id="replace-job" role="status" aria-live="polite"></div><div id="replacement"></div>`)
+  loadReplacements()
 }
-const busy = on => document.querySelectorAll('#replace-form button[type=submit],#replace-approve-form button[type=submit],[data-action=replace-run],[data-action=run-op]')
+const prepareOperation = async (onu, kind, params={}, source='') => followJob(await api('replace_start',
+  {olt_id:onu.olt_id,serial:onu.serial,pon:onu.pon,onu_id:Number(onu.onu_id),kind,params,source}))
+let discovered=0
+/** Ao abrir as telas de autorização, procura ONUs novas na OLT sem esperar a coleta periódica. */
+async function autoDiscover() {
+  if (Date.now()-discovered < 60000 || !['provision','pending'].includes(state.page) || state.user?.role==='viewer') return
+  const olts=state.data?.olts.filter(o=>o.status==='online') ?? []
+  if (!olts.length || state.data.simulated) return
+  discovered=Date.now()
+  try {
+    for (const olt of olts) await api('discover',{olt_id:olt.id})
+    state.snapshot=await api('overview')
+    state.data=prepare(state.snapshot,state.olt)
+    if (!state.operation && !state.pending && !dialog.open) paint()
+  } catch { /* a busca manual mostra o erro */ }
+}
+const busy = on => document.querySelectorAll('#replace-run-form button[type=submit],[data-action=onu-act],[data-action=run-op]')
   .forEach(button=>{button.disabled=on})
 /** Acompanha a leitura em segundo plano. Falhas de rede na consulta não a interrompem. */
 async function followJob(job) {
@@ -315,7 +334,7 @@ async function followJob(job) {
     if (authorize) showOperation(await api('operation?'+query))
     else showReplacement(await api('replacement?'+query))
   } else if (authorize) { toast(job.error); loadOperations() }
-  else loadReplacements()
+  else { if (job.state==='failed') toast(job.error); loadReplacements() }
 }
 function showOperation(op) {
   state.operation=op
@@ -336,7 +355,8 @@ async function loadRx(row, node, period, scope) {
 }
 async function detail(row) {
   state.detailRow=row
-  modal(row.serial,onuDetails(row,state.rxPeriod))
+  state.replacement=null
+  modal(row.name ? `${row.name} · ${row.serial}` : row.serial,html`${onuActions(row,state.user)}${onuDetails(row,state.rxPeriod)}`)
   loadRx(row,$('#rx-series'),state.rxPeriod,'modal')
   const node=$('#onu-history')
   try {
@@ -469,10 +489,29 @@ async function perform(button) {
     case 'open-op': showOperation(await api('operation?'+new URLSearchParams({op_id:button.dataset.op}))); $('#plan').scrollIntoView({block:'start'}); break
     case 'cancel-op': showOperation(await api('cancel',{op_id:state.operation.op_id})); break
     case 'run-op': followJob(await api('run_simulation',{op_id:state.operation.op_id})); break
+    case 'onu-act': {
+      const onu=state.detailRow, kind=button.dataset.kind, panel=$('#onu-panel')
+      state.replacement=null
+      $('#replacement').replaceChildren()
+      if (kind==='rename') render(panel,renameForm(onu))
+      else if (kind==='speed') render(panel,speedForm(onu,state.data.profiles))
+      else if (kind==='live') {
+        panel.textContent='Lendo a ONU na OLT…'
+        try {
+          const found=await api('onu_live',{olt_id:onu.olt_id,serial:onu.serial,pon:onu.pon,onu_id:Number(onu.onu_id)})
+          render(panel,liveView(found))
+        } catch(e) { panel.textContent=e.message }
+      } else { panel.replaceChildren(); await prepareOperation(onu,kind) }
+      break
+    }
+    case 'replace-restore':
+      showReplacement(null)
+      await prepareOperation({olt_id:button.dataset.olt,serial:button.dataset.serial,pon:button.dataset.pon,onu_id:button.dataset.onu},
+        'restore',{},button.dataset.op)
+      break
     case 'check-op': showOperation(await api('check',{op_id:state.operation.op_id})); break
     case 'replace-show': showReplacement(await api('replacement?'+new URLSearchParams({op_id:button.dataset.op}))); $('#replacement').scrollIntoView({block:'start'}); break
     case 'replace-open': showReplacement(await api('replacement?'+new URLSearchParams({op_id:state.replacement.op_id}))); break
-    case 'replace-run': followJob(await api('replace_run',{op_id:state.replacement.op_id})); break
     case 'replace-check': followJob(await api('replace_verify',{op_id:state.replacement.op_id})); break
     case 'replace-cancel': showReplacement(await api('replace_cancel',{op_id:state.replacement.op_id})); break
   }
@@ -488,7 +527,7 @@ document.addEventListener('click',async event=>{
   }
   const button=event.target.closest('button[data-action]')
   if (!button || button.disabled) return
-  const guarded=['logout','sync','discover','cancel-op','run-op','check-op','replace-run','replace-check','replace-cancel'].includes(button.dataset.action)
+  const guarded=['logout','sync','discover','cancel-op','run-op','check-op','onu-act','replace-restore','replace-check','replace-cancel'].includes(button.dataset.action)
   if (guarded) button.disabled=true
   try { await perform(button) } catch(e) { toast(e.message) }
   finally { if (guarded) button.disabled=false }
@@ -530,7 +569,7 @@ document.addEventListener('submit',async event=>{
   button.disabled=true
   const fields=Object.fromEntries(new FormData(form))
   const endpoint=form.getAttribute('id').replace('-form','')
-  const apiRoute={replace:'replace_start','replace-approve':'replace_confirm'}[endpoint] ?? endpoint
+  const apiRoute={rename:'replace_start',speed:'replace_start','replace-run':'replace_run'}[endpoint] ?? endpoint
   const label=button.innerHTML
   if (OLT_READS.includes(apiRoute)) button.textContent='Lendo a OLT… pode levar 1 minuto'
   try {
@@ -544,13 +583,12 @@ document.addEventListener('submit',async event=>{
       const operation=await api('approve',{op_id:state.operation.op_id,serial:fields.serial.trim().toUpperCase(),
         commands_hash:state.operation.commands_hash,password:fields.password,accept_warnings:form.elements.accept_warnings?.checked===true})
       showOperation(operation)
-    } else if (endpoint==='replace') {
-      followJob(await api('replace_start',{olt_id:fields.olt_id,serial:fields.serial.trim().toUpperCase(),
-        pon:fields.pon.trim(),onu_id:Number(fields.onu_id)}))
-    } else if (endpoint==='replace-approve') {
-      followJob(await api('replace_confirm',{op_id:state.replacement.op_id,serial:fields.serial.trim().toUpperCase(),
-        onu_id:Number(fields.onu_id),commands_hash:state.replacement.commands_hash,password:fields.password,
-        accept_outage:form.elements.accept_outage?.checked===true}))
+    } else if (endpoint==='rename' || endpoint==='speed') {
+      await prepareOperation(state.detailRow,endpoint,fields)
+      $('#onu-panel')?.replaceChildren()
+    } else if (endpoint==='replace-run') {
+      followJob(await api('replace_run',{op_id:state.replacement.op_id,serial:fields.serial.trim().toUpperCase(),
+        commands_hash:state.replacement.commands_hash,password:fields.password}))
     } else if (endpoint==='replace-resolve') {
       showReplacement(await api('replace_resolve',{op_id:state.replacement.op_id,note:fields.note}))
     } else if (['resolve','attest'].includes(endpoint)) {

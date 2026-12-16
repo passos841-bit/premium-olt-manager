@@ -1,7 +1,7 @@
-"""Desautorização e restauração de UMA ONU existente, somente no simulador.
+"""Operações em UMA ONU existente: desautorizar, restaurar, reprovisionar, alterar e reiniciar.
 
-O backup só é aceito quando as linhas lidas da OLT são exatamente as que um template versionado
-gera. Qualquer linha a mais ou referência externa significa que não há restauração integral.
+O backup guarda as linhas da própria ONU como a OLT as exibe. Só é aceito quando toda linha tem
+uma forma conhecida e nada fora dos blocos dela a cita: é o que permite reenviá-las.
 """
 import hashlib
 import json
@@ -9,7 +9,7 @@ import re
 
 import time
 
-from . import parsers, plans, writer
+from . import parsers, writer
 from .driver import DeviceError, TransportError
 from .writer import Aborted, Refused
 
@@ -17,16 +17,41 @@ PHASES = ("deprovision", "register", "service")
 # Linhas que carregam serviço. Numa ONU recém-cadastrada, qualquer outra linha é tratada como
 # padrão do equipamento. Os padrões reais da C300 ainda não foram observados.
 _SERVICE = re.compile(r"(?i)^(tcont|gemport|service-port|service|switchport-bind|switchport|flow|vlan-filter-mode|"
-                      r"vlan-filter|vlan|dhcp-ip|wan-ip|wan|pppoe|ip-host|tr069-mgmt|security-mgmt)\b")
+                      r"vlan-filter|vlan|dhcp-ip|wan-ip|wan|pppoe|ip-host|tr069-mgmt|security-mgmt|wifi)\b")
 _LABEL = re.compile(r"^(name|description)\b")
 ONLINE_TRIES, ONLINE_WAIT = 30, 10.0        # até 5 minutos: a ONU passa por syncMib ao voltar
 DISCOVERY_TRIES, DISCOVERY_WAIT = 30, 10.0
 CHECK_TRIES = 6
+KINDS = ("reprovision", "remove", "restore", "rename", "speed", "reboot")
+_TAG = r"tag-filter vlan-filter untag-filter discard"
+# Formas observadas nas 279 ONUs da AMARO. Uma linha fora daqui impede o backup.
+_KNOWN_IF = (r"name [\w. @()/-]{1,128}", r"description [\w. @()/-]{1,256}", r"tcont \d+ profile [\w.+-]+",
+             r"gemport \d+ tcont \d+", r"gemport \d+ traffic-limit (?:downstream|upstream) [\w.+-]+",
+             r"service-port \d+ vport \d+ user-vlan \d+ vlan \d+", r"sn-bind enable sn")
+_KNOWN_OMCI = (r"service [\w-]+ gemport \d+ vlan \d+", r"switchport-bind switch_0/\d+ (?:veip|iphost) \d+",
+               r"dhcp-ip ethuni eth_0/\d+ from-onu", rf"flow mode \d+ {_TAG}", r"flow \d+ pri \d+ vlan \d+",
+               r"gemport \d+ flow \d+", rf"vlan-filter-mode iphost \d+ {_TAG}",
+               r"vlan-filter iphost \d+ pri \d+ vlan \d+", r"wifi disable",
+               r"security-mgmt \d+ state enable(?: mode forward)? ingress-type lan protocol [a-z0-9 ]+")
+
+
+def unwrap(raw):
+    """A CLI quebra linhas em 80 colunas; a continuação chega sem a indentação do bloco."""
+    lines = []
+    wrapped = False
+    for line in raw.splitlines():
+        if (wrapped and line and not line.startswith(("  ", "!", "ZXAN", "interface ", "pon-onu-mng "))
+                and line.strip() != "end"):
+            lines[-1] += line
+        else:
+            lines.append(line)
+        wrapped = len(line) >= 80
+    return lines
 
 
 def block(raw, head):
     """Linhas de um bloco de configuração, sem o cabeçalho. None quando o bloco não aparece."""
-    lines = raw.splitlines()
+    lines = unwrap(raw)
     for start, line in enumerate(lines):
         if line.strip() == head:
             body = []
@@ -44,37 +69,69 @@ def _index(backup):
     return f'{backup["pon"]}:{backup["onu_id"]}'
 
 
+def kind_of(backup):
+    return backup.get("kind") or "reprovision"
+
+
+def target(backup):
+    """Como a configuração da ONU deve ficar ao fim de uma alteração."""
+    params = backup.get("params") or {}
+    heads = {}
+    if kind_of(backup) == "rename":
+        heads = {"name ": f'name {params["name"]}', "description ": f'description {params["description"]}'}
+    elif kind_of(backup) == "speed":
+        heads = {"tcont 1 profile ": f'tcont 1 profile {params["upload"]}',
+                 "gemport 1 traffic-limit downstream ": f'gemport 1 traffic-limit downstream {params["download"]}'}
+    lines = []
+    for line in backup["interface"]:
+        lines.append(next((new for head, new in heads.items() if line.startswith(head)), line))
+    lines += [new for head, new in heads.items() if not any(x.startswith(head) for x in lines)]
+    return dict(backup, interface=lines)
+
+
 def commands(backup):
-    pon, index = backup["pon"], _index(backup)
+    pon, index, kind = backup["pon"], _index(backup), kind_of(backup)
     port = ["configure terminal", f"interface gpon-olt_{pon}"]
-    return dict(
-        deprovision=[*port, f'no onu {backup["onu_id"]}', "exit", "end"],
-        register=[*port, backup["registration"], "exit", "end"],
-        service=["configure terminal", f"interface gpon-onu_{index}", *backup["interface"], "exit",
-                 f"pon-onu-mng gpon-onu_{index}", *backup["omci"], "exit", "end"])
+    removal = [*port, f'no onu {backup["onu_id"]}', "exit", "end"]
+    register = [*port, backup["registration"], "exit", "end"]
+    service = ["configure terminal", f"interface gpon-onu_{index}", *backup["interface"], "exit",
+               f"pon-onu-mng gpon-onu_{index}", *backup["omci"], "exit", "end"]
+    if kind == "remove":
+        return dict(deprovision=removal)
+    if kind == "restore":
+        return dict(register=register, service=service)
+    if kind == "reboot":
+        return dict(change=["configure terminal", f"pon-onu-mng gpon-onu_{index}", "reboot", "end"])
+    if kind in ("rename", "speed"):
+        new = [x for x in target(backup)["interface"] if x not in backup["interface"]]
+        return dict(change=["configure terminal", f"interface gpon-onu_{index}", *new, "exit", "end"])
+    return dict(deprovision=removal, register=register, service=service)
 
 
 def digest(backup):
     keys = ("serial", "pon", "onu_id", "registration", "interface", "omci")
     content = [{k: backup[k] for k in keys}, commands(backup)]
+    if kind_of(backup) != "reprovision":  # as operações já gravadas conservam o mesmo resumo
+        content.append([kind_of(backup), backup.get("params")])
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
 
 def guard(command, backup, phase):
     """Lista fechada por etapa, mais conferências independentes do gerador."""
     pon, index, onu_id = backup["pon"], _index(backup), backup["onu_id"]
-    removal = phase == "deprovision" and command == f"no onu {onu_id}"
+    allowed = (phase == "deprovision" and command == f"no onu {onu_id}") or (
+        kind_of(backup) == "reboot" and command == "reboot")
     if (type(command) is not str or not command or len(command) > 200 or not command.isprintable()
             or any(c in command for c in ";|?!`$&<>\\\"'")
-            or (writer._FORBIDDEN.match(command) and not removal)):
+            or (writer._FORBIDDEN.match(command) and not allowed)):
         raise Refused("Comando recusado pelo executor.")
     if (any(found != index for found in re.findall(r"gpon-onu_(\S*)", command))
             or any(found != pon for found in re.findall(r"gpon-olt_(\S*)", command))):
         raise Refused("Comando aponta para outro equipamento.")
     if command.startswith("onu ") and command != backup["registration"]:
         raise Refused("Somente o cadastro original é permitido.")
-    if command not in commands(backup)[phase]:
-        raise Refused("Comando fora da prévia aprovada.")
+    if command not in commands(backup).get(phase, ()):
+        raise Refused("Comando fora da prévia confirmada.")
 
 
 def _ports(reader, ports):
@@ -83,9 +140,7 @@ def _ports(reader, ports):
 
 
 def capture(reader, pon, onu_id, serial, ports):
-    """Backup integral por leitura. Recusa tudo o que não puder ser reproduzido linha a linha."""
-    if serial in plans.PROTECTED:
-        raise Refused("Serial de referência protegido.")
+    """Backup integral por leitura. Recusa tudo o que não puder ser reenviado linha a linha."""
     if pon not in ports:
         raise Refused("Porta fora do inventário.")
     index = f"{pon}:{onu_id}"
@@ -101,18 +156,15 @@ def capture(reader, pon, onu_id, serial, ports):
         raw_mng = reader.read(f"show onu running config gpon-onu_{index}")
         interface = block(raw_if, f"interface gpon-onu_{index}")
         omci = block(raw_mng, f"pon-onu-mng gpon-onu_{index}")
-        details = parsers.interface(raw_if, index)
-        template = parsers.omci(raw_mng, index)
-        if not interface or not omci or not template or not details["name"]:
-            raise Refused("Configuração fora dos templates suportados. Restauração integral não garantida.")
-        expected = plans._render(dict(
-            pon=pon, onu_id=onu_id, model=model, serial=serial, template=template, name=details["name"],
-            description=details["description"] or "none", upload=details["upload"], download=details["download"],
-            vlan=details["vlan"], user_vlan=details["user_vlan"]))
-        first = expected.index(f"interface gpon-onu_{index}") + 1
-        second = expected.index(f"pon-onu-mng gpon-onu_{index}") + 1
-        if interface != expected[first:expected.index("exit", first)] or omci != expected[second:-2]:
-            raise Refused("A ONU tem configuração diferente do template. Restauração integral não garantida.")
+        if not interface or omci is None:
+            raise Refused("Configuração da ONU ilegível. Nenhum backup foi gerado.")
+        for lines, known in ((interface, _KNOWN_IF), (omci, _KNOWN_OMCI)):
+            for line in lines:
+                if not any(re.fullmatch(form, line) for form in known):
+                    raise Refused(f"Linha de configuração sem forma conhecida: {line[:80]!r}. "
+                                  "Restauração integral não garantida.")
+        details = parsers.interface("\n".join([f"interface gpon-onu_{index}", *interface]), index)
+        template = parsers.omci(raw_mng, index) or "personalizado"
         registration = f"onu {onu_id} type {model} sn {serial}"
         for line in reader.read("show running-config").splitlines():
             text = line.strip()
@@ -129,9 +181,9 @@ def capture(reader, pon, onu_id, serial, ports):
     except Exception:
         raise Refused("Leitura incompleta ou incompatível. Nenhum backup foi gerado.") from None
     return dict(serial=serial, pon=pon, onu_id=onu_id, model=model, name=details["name"], template=template,
-                vlan=details["vlan"], user_vlan=details["user_vlan"], upload=details["upload"],
-                download=details["download"], registration=registration, interface=interface, omci=omci,
-                gpon_state=state.get("state", "unknown"), onu_rx=rx)
+                description=details["description"], vlan=details["vlan"], user_vlan=details["user_vlan"],
+                upload=details["upload"], download=details["download"], registration=registration,
+                interface=interface, omci=omci, gpon_state=state.get("state", "unknown"), onu_rx=rx)
 
 
 def observe(reader, backup, ports, *, tolerate=False):
@@ -252,22 +304,40 @@ def _discover(channel, backup, record, sleep):
                   uncertain=not readable)
 
 
-def execute(channel, backup, ports, record, *, restore_only=False, sleep=time.sleep):
-    """Desautoriza e restaura. `restore_only` retoma uma falha enviando apenas o que falta."""
+def _blank():
+    return dict(situation="original", gpon_state="unknown", omcc="unknown", onu_rx=None, olt_rx=None,
+                internet="nao_verificada")
+
+
+def execute(channel, backup, ports, record, *, restore_only=False, sleep=None):
+    """Executa a operação confirmada. `restore_only` retoma uma falha enviando apenas o que falta."""
+    sleep = sleep or time.sleep
     writer.require_writer(channel)
+    kind = kind_of(backup)
     plan = commands(backup)
-    for phase in PHASES:
-        for command in plan[phase]:
+    for phase, lines in plan.items():
+        for command in lines:
             guard(command, backup, phase)
+    if kind in ("rename", "speed"):
+        return _change(channel, backup, ports, record, sleep)
+    if kind == "reboot":
+        return _reboot(channel, backup, ports, record, sleep)
+    restore_only = restore_only or kind == "restore"
     try:
         before = observe(channel, backup, ports, tolerate=restore_only)
     except Exception:
         raise Refused("Não foi possível conferir a situação atual na OLT.") from None
     baseline, situation = before["neighbors"], before["situation"]
     offset = 1
+    if kind == "remove":
+        if situation == "removed":
+            record("conferência", "já desautorizada", "nada a enviar")
+            return dict(_blank(), situation="removed")
+        if situation != "original":
+            raise Refused("A configuração mudou depois do backup. Gere uma nova operação.")
     if not restore_only:
         if situation != "original":
-            raise Refused("A configuração mudou depois do backup. Gere uma nova prévia.")
+            raise Refused("A configuração mudou depois do backup. Gere uma nova operação.")
         record("conferência prévia", "aprovada", "serial, ID e configuração iguais ao backup")
         try:
             offset = _phase(channel, backup, "deprovision", plan["deprovision"], record, offset)
@@ -279,6 +349,8 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=time.sl
         if now["situation"] == "original" and now["neighbors"] == baseline:
             raise Refused("A desautorização não foi aplicada. A ONU continua como estava.")
         _expect(channel, backup, ports, baseline, "removed", record, "conferência da desautorização")
+        if kind == "remove":
+            return dict(_blank(), situation="removed")
         situation = "removed"
         _discover(channel, backup, record, sleep)
     elif situation == "foreign":
@@ -293,14 +365,53 @@ def execute(channel, backup, ports, record, *, restore_only=False, sleep=time.sl
         _wait_omci(channel, backup, record, sleep)
         lines = plan["service"] if situation == "registered_empty" else _missing(backup, before)
         _phase(channel, backup, "service", lines, record, offset)
-    result = dict(situation="original", gpon_state="unknown", omcc="unknown", onu_rx=None, olt_rx=None,
-                  internet="nao_verificada")
+    result = _blank()
     _synchronize(channel, backup, result, record, sleep)
     _final_check(channel, backup, ports, baseline, record, sleep)
     return result
 
 
-def _wait_omci(channel, backup, record, sleep):
+def _change(channel, backup, ports, record, sleep):
+    """Nome, descrição ou velocidade. Repetir é seguro: cada linha substitui a anterior."""
+    wanted = target(backup)
+    try:
+        before = observe(channel, backup, ports, tolerate=True)
+        after = observe(channel, wanted, ports, tolerate=True)
+    except Exception:
+        raise Refused("Não foi possível conferir a situação atual na OLT.") from None
+    baseline = before["neighbors"]
+    if after["situation"] == "original":
+        record("conferência", "já aplicada", "nada a enviar")
+    else:
+        mixed = set(before["interface"]) <= set(backup["interface"]) | set(wanted["interface"])
+        if not mixed or set(before["omci"]) != set(backup["omci"]):
+            raise Refused("A configuração mudou depois do backup. Gere uma nova operação.")
+        record("conferência prévia", "aprovada", "configuração igual ao backup")
+        _phase(channel, backup, "change", commands(backup)["change"], record, 1)
+        _expect(channel, wanted, ports, baseline, "original", record, "conferência final")
+    result = _blank()
+    _synchronize(channel, dict(backup, gpon_state="unknown"), result, record, sleep)
+    return result
+
+
+def _reboot(channel, backup, ports, record, sleep):
+    try:
+        before = observe(channel, backup, ports, tolerate=True)
+    except Exception:
+        raise Refused("Não foi possível conferir a situação atual na OLT.") from None
+    if before["situation"] != "original":
+        raise Refused("A configuração mudou depois do backup. Gere uma nova operação.")
+    if backup["gpon_state"] != "working":
+        raise Refused("A ONU não está working. O reinício por OMCI não chega até ela.")
+    _phase(channel, backup, "change", commands(backup)["change"], record, 1)
+    sleep(ONLINE_WAIT * 3)  # tempo para a ONU cair antes de conferir que voltou
+    result = _blank()
+    _synchronize(channel, backup, result, record, sleep)
+    _final_check(channel, backup, ports, before["neighbors"], record, sleep)
+    return result
+
+
+def _wait_omci(channel, backup, record, sleep, *, new=False):
     """Antes das linhas de serviço a ONU tem de estar working e com a OMCC ativa. Só leituras.
 
     Logo após o cadastro ela ainda está em syncMib, e o `switchport-bind` enviado nesse intervalo foi
@@ -314,6 +425,8 @@ def _wait_omci(channel, backup, record, sleep):
                                  backup["pon"]).get(backup["onu_id"], {})
         except Exception:
             row = {}
+        if new and row.get("state") == "LOS":
+            return  # sem sinal óptico não há sincronização a esperar; a verificação final mostra o LOS
         if row.get("state") == "working" and row.get("omcc") == "enable":
             record("sincronização OMCI", "concluída", "working, OMCC enable")
             return

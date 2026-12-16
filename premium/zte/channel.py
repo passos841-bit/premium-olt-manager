@@ -1,4 +1,4 @@
-"""Canal de escrita controlada para UMA operação liberada. Fechado enquanto READ_ONLY=true.
+"""Canal de escrita controlada para UMA operação confirmada no painel. Fechado com READ_ONLY=true.
 
 Quando e para quem abre: premium/writegate.py.
 
@@ -6,7 +6,8 @@ O executor de leitura (driver.py) não muda. Este módulo acrescenta `send` numa
 com a mesma chave de host fixada e a mesma exclusão por equipamento, e só aceita os comandos da
 prévia aprovada. Nunca repete um envio nem reconecta no meio de um bloco de configuração.
 
-Os prompts e respostas do modo de configuração ainda não foram observados na C300 real.
+A pergunta de confirmação do `reboot` ainda não foi observada na C300 AMARO: só é respondida se
+citar reboot e terminar em [yes/no]; qualquer outra coisa interrompe e fica registrada.
 """
 import re
 import time
@@ -20,7 +21,8 @@ from . import driver, writer
 
 # Linhas aceitas dentro do contexto da própria ONU.
 _SERVICE = re.compile(r"(name|description|tcont|gemport|service-port|service|switchport-bind|flow|"
-                      r"vlan-filter-mode|vlan-filter) .+")
+                      r"vlan-filter-mode|vlan-filter|dhcp-ip|security-mgmt) .+|wifi disable")
+_REBOOT_ASK = re.compile(r"(?i)(?:reboot[ \t]*\n)?[^\n]{0,80}\breboot\b[^\n]{0,80}\[yes/no\]\s*[:?]?")
 
 # Só delimita o fim de uma resposta. Aceitar é outra coisa: o prompt tem de ser exatamente o esperado
 # para o comando e para a ONU liberada.
@@ -30,6 +32,19 @@ _PROMPT = re.compile(r"(?m)^ZXAN(?:\([^()\r\n]{1,60}\))?#[ \t]*\Z")
 # A única pergunta que o canal responde, e somente enquanto encerra a própria sessão. "yes" sai sem
 # salvar: nenhum `write` é enviado.
 _UNSAVED = re.compile(r"(?:exit\n)?The configuration is changed,confirm to logout without saving\? \[yes/no\]:")
+
+
+def _strip_echo(text, command):
+    """Retira o eco do comando, mesmo quebrado em várias linhas pela CLI."""
+    i = j = 0
+    while j < len(command) and i < len(text):
+        if text[i] == command[j]:
+            i, j = i + 1, j + 1
+        elif text[i] == "\n":
+            i += 1
+        else:
+            return text
+    return text[i:].strip() if j == len(command) else text
 
 
 class Closed(RuntimeError):
@@ -45,6 +60,7 @@ class Grant:
     onu_id: int
     commands: frozenset
     removal: bool = False
+    reboot: bool = False
 
 
 class ControlledChannel(driver._Session):
@@ -53,8 +69,8 @@ class ControlledChannel(driver._Session):
             raise Closed("Escrita desabilitada (READ_ONLY=true).")
         if type(grant) is not Grant:
             raise Closed("Canal sem liberação.")
-        if not writegate.permitted(grant.olt, grant.serial, grant.pon, grant.onu_id):
-            raise Closed("Equipamento diferente do alvo autorizado no servidor.")
+        if not writegate.permitted(grant.olt):
+            raise Closed("OLT fora do modo operacional.")
         super().__init__(olt, password, enable)
         self.grant = grant
         self.sent = []
@@ -83,7 +99,7 @@ class ControlledChannel(driver._Session):
         if where == "port" and (command == f"no onu {g.onu_id}" or re.fullmatch(
                 rf"onu {g.onu_id} type \S+ sn {re.escape(g.serial)}", command)):
             return "port"
-        if where == "onu" and _SERVICE.fullmatch(command):
+        if where == "onu" and (_SERVICE.fullmatch(command) or (g.reboot and command == "reboot")):
             return "onu"
         raise Closed("Comando fora do equipamento liberado.")
 
@@ -91,7 +107,7 @@ class ControlledChannel(driver._Session):
         g = self.grant
         removal = g.removal and command == f"no onu {g.onu_id}"
         if (type(command) is not str or command not in g.commands or not command.isprintable()
-                or (writer._FORBIDDEN.match(command) and not removal)):
+                or (writer._FORBIDDEN.match(command) and not removal and not (g.reboot and command == "reboot"))):
             raise Closed("Comando fora da liberação.")
         if removal and command in self.sent:
             raise Closed("A desautorização só pode ser enviada uma vez.")
@@ -106,8 +122,7 @@ class ControlledChannel(driver._Session):
 
     def send(self, command):
         """Envia um comando permitido e devolve (saída, prompt). Qualquer falha fecha o canal."""
-        if self.broken or not writegate.permitted(self.grant.olt, self.grant.serial, self.grant.pon,
-                                                  self.grant.onu_id):
+        if self.broken or not writegate.permitted(self.grant.olt):
             raise Closed("Sessão de escrita interrompida.")
         self._permit(command)
         context = self._next_context(command)
@@ -167,15 +182,17 @@ class ControlledChannel(driver._Session):
     def _answer(self, command):
         deadline = time.monotonic() + self.olt["timeout"] * 2
         buffer = ""
+        asked = False
         while time.monotonic() < deadline and len(buffer) < 65536:
             buffer += self._term.read_nonblocking(4096, timeout=max(0, deadline - time.monotonic()))
             text = driver._ERASE.sub("", driver._ANSI.sub("", buffer)).replace("\r", "")
             found = _PROMPT.search(text)
             if found:
-                output = text[:found.start()].strip()
-                if output.startswith(command):
-                    output = output[len(command):].strip()
-                return output, found[0].strip()
+                return _strip_echo(text[:found.start()].strip(), command), found[0].strip()
+            if command == "reboot" and not asked and _REBOOT_ASK.fullmatch(text.strip()):
+                asked = True
+                self._term.sendline("yes")
+                buffer = ""
         raise Closed("Sem prompt final.")
 
 

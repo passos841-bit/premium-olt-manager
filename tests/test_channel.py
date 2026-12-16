@@ -28,31 +28,13 @@ TARGET = "TEST00000007"
 PORTS = {f"1/8/{n}" for n in range(1, 17)}
 SPAWN = pexpect.spawn  # o original, antes de qualquer substituição
 LAB = ("amaro", TARGET, "1/8/2", 7)
-
-
-def window(minutes=60):
-    return (datetime.now(timezone.utc) + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def opened(olt, serial, pon, onu_id, **extra):
-    """Ambiente de uma janela de escrita para o alvo dado."""
-    return dict(dict(READ_ONLY="false", PREMIUM_WRITE_TARGET=f"{olt},{serial},{pon},{onu_id}",
-                     PREMIUM_WRITE_UNTIL=window()), **extra)
-
-
-@contextmanager
-def authorized(olt, serial, pon, onu_id):
-    with mock.patch.object(writegate, "AUTHORIZED", (olt, serial, pon, onu_id)), \
-            mock.patch.dict(os.environ, opened(olt, serial, pon, onu_id)):
-        yield
+OPERATIONAL = dict(READ_ONLY="false", PREMIUM_WRITE_OLTS="amaro")
 
 
 NO_PACE = types.SimpleNamespace(sleep=lambda s: None, monotonic=time.monotonic)
 
 
 class Gate(TestCase):
-    REAL = writegate.AUTHORIZED
-
     def grant(self, olt="amaro", serial="MSTC0000A001", pon="1/8/16", onu_id=7):
         return channel.Grant(olt, serial, pon, onu_id, frozenset({"configure terminal"}))
 
@@ -62,48 +44,32 @@ class Gate(TestCase):
                 channel.ControlledChannel({}, "x", "y", grant or self.grant())
             ssh.assert_not_called()
 
-    def test_the_authorized_equipment_is_the_test_onu(self):
-        self.assertEqual(self.REAL, ("amaro", "MSTC0000A001", "1/8/16", 7))
-
-    def test_closed_unless_read_only_is_exactly_false(self):
-        for value in ("true", "TRUE", "", "0", "no", "off", None):
-            env = opened(*self.REAL)
-            del env["READ_ONLY"]
-            if value is not None:
-                env["READ_ONLY"] = value
-            self.refused(env)
-
-    def test_environment_cannot_choose_another_equipment(self):
-        for other in (("amaro", "MSTC0000A005", "1/8/16", 4), ("amaro", "MSTC0000A001", "1/8/16", 4),
-                      ("amaro", "MSTC0000A001", "1/8/15", 7), ("outra", "MSTC0000A001", "1/8/16", 7)):
-            env = opened(*other)
-            self.refused(env, self.grant(*other))
-            self.refused(opened(*self.REAL), self.grant(*other))
-            with mock.patch.dict(os.environ, env, clear=True), self.assertRaisesRegex(RuntimeError, "READ_ONLY"):
-                settings.database_url()
-
-    def test_window_is_mandatory_limited_and_expires(self):
-        for until in ("", "amanhã", window(minutes=-1), window(minutes=5 * 60)):
-            self.refused(opened(*self.REAL, PREMIUM_WRITE_UNTIL=until))
-        for until, starts in ((window(), True), (window(minutes=-1), True), (window(minutes=5 * 60), False),
-                              ("", False)):
-            with mock.patch.dict(os.environ, opened(*self.REAL, PREMIUM_WRITE_UNTIL=until,
-                                                    PREMIUM_SQLITE=":memory:"), clear=True):
-                if starts:
-                    self.assertEqual(settings.database_url(), ":memory:")
-                else:
-                    with self.assertRaises(RuntimeError):
-                        settings.database_url()
-
-    def test_read_only_false_alone_is_not_enough(self):
+    def test_closed_unless_read_only_is_false_and_the_olt_is_listed(self):
+        for value in ("true", "TRUE", "", "0", "no", "off"):
+            self.refused(dict(OPERATIONAL, READ_ONLY=value))
+        self.refused({})
+        self.refused(dict(OPERATIONAL, PREMIUM_WRITE_OLTS=""))
+        self.refused(OPERATIONAL, self.grant(olt="outra"))
         with mock.patch.dict(os.environ, {"READ_ONLY": "false"}, clear=True):
-            self.assertFalse(writegate.is_open())
             with self.assertRaisesRegex(RuntimeError, "READ_ONLY"):
                 settings.database_url()
+        with mock.patch.dict(os.environ, dict(OPERATIONAL, PREMIUM_SQLITE=":memory:"), clear=True):
+            self.assertEqual(settings.database_url(), ":memory:")
+            self.assertTrue(writegate.permitted("amaro"))
 
     def test_no_grant_no_channel(self):
-        with mock.patch.dict(os.environ, opened(*self.REAL), clear=True), self.assertRaises(channel.Closed):
+        with mock.patch.dict(os.environ, OPERATIONAL, clear=True), self.assertRaises(channel.Closed):
             channel.ControlledChannel({}, "x", "y", None)
+
+    def test_reboot_needs_its_own_grant_and_the_question_is_narrow(self):
+        line = object.__new__(channel.ControlledChannel)
+        line.grant, line._context = self.grant(), "onu"
+        with self.assertRaises(channel.Closed):
+            line._next_context("reboot")
+        self.assertTrue(channel._REBOOT_ASK.fullmatch("reboot\nConfirm to reboot? [yes/no]:"))
+        for other in ("Confirm to erase? [yes/no]:", "The configuration is changed,confirm to logout without "
+                      "saving? [yes/no]:"):
+            self.assertIsNone(channel._REBOOT_ASK.fullmatch(other))
 
     def test_context_never_leaves_the_target(self):
         """Mesmo com a lista de comandos adulterada, outra porta ou ONU é recusada."""
@@ -158,8 +124,7 @@ class Wire(TestCase):
             options["env"] = dict(options["env"], PYTHONPATH=str(ROOT))
             return SPAWN(sys.executable, ["-u", "-m", "tests.fake_c300", str(self.state)], cwd=str(ROOT), **options)
 
-        for patcher in (mock.patch.object(writegate, "AUTHORIZED", LAB),
-                        mock.patch.dict(os.environ, opened(*LAB)),
+        for patcher in (mock.patch.dict(os.environ, OPERATIONAL),
                         mock.patch("premium.zte.driver.pexpect.spawn", fake),
                         mock.patch("premium.zte.driver.time", NO_PACE),
                         mock.patch("premium.zte.channel.time", NO_PACE),
@@ -185,18 +150,15 @@ class Wire(TestCase):
 
     # reprovisionamento
     def confirm(self, op):
-        flow = self.svc.replacement
-        return flow.approve(ADMIN, dict(op_id=op["op_id"], serial=op["serial"], onu_id=op["onu_id"],
-                                        commands_hash=op["commands_hash"], password=self.secret,
-                                        accept_outage=True), "lab")
+        return op
 
     def approved(self):
-        return self.confirm(self.svc.replacement.prepare(ADMIN, self.target))
+        return self.svc.replacement.prepare(ADMIN, self.target)
 
     def replace(self, op=None):
         op = op or self.approved()
-        self.svc.release(op["op_id"], op["serial"])
-        return self.svc.replacement.execute(ADMIN, op["op_id"])
+        return self.svc.replacement.run(ADMIN, dict(op_id=op["op_id"], serial=op["serial"],
+                                                    commands_hash=op["commands_hash"], password=self.secret), "lab")
 
     def test_full_reprovisioning_over_the_real_channel(self):
         before = self.ids()
@@ -208,17 +170,10 @@ class Wire(TestCase):
         self.assertEqual(sum(c.startswith("no ") for c in sent), 1)
         self.assertNotIn("write", sent)
 
-    def test_without_release_nothing_is_sent(self):
+    def test_read_only_blocks_execution(self):
         op = self.approved()
-        with self.assertRaisesRegex(Conflict, "Sem liberação"):
-            self.svc.replacement.execute(ADMIN, op["op_id"])
-        self.assertEqual(self.fake_state()["received"], [])
-
-    def test_read_only_blocks_even_with_release(self):
-        op = self.approved()
-        self.svc.release(op["op_id"], op["serial"])
         with mock.patch.dict(os.environ, {"READ_ONLY": "true"}), self.assertRaisesRegex(Blocked, "READ_ONLY"):
-            self.svc.replacement.execute(ADMIN, op["op_id"])
+            self.replace(op)
         self.assertEqual(self.fake_state()["received"], [])
 
     def test_partial_failures_then_recovery_in_a_new_session(self):
@@ -280,10 +235,9 @@ class Wire(TestCase):
                 result[7]["state"] = "offline"
             return result
 
-        self.svc.release(op["op_id"], op["serial"])
         with mock.patch.object(replacer.parsers, "states", offline), \
                 mock.patch.object(replacer.execute, "__kwdefaults__", dict(restore_only=False, sleep=naps.append)):
-            done = self.svc.replacement.execute(ADMIN, op["op_id"])
+            done = self.replace(op)
         self.assertIn(state, data["responses"])
         self.assertEqual(done["state"], "completed")
         self.assertEqual(len(naps), replacer.ONLINE_TRIES - 1)
@@ -295,9 +249,7 @@ class Wire(TestCase):
         op = flow.draft(ADMIN, plan())
         op = flow.approve(ADMIN, dict(op_id=op["op_id"], serial=op["serial"], commands_hash=op["commands_hash"],
                                       password=self.secret, accept_warnings=True), "lab")
-        with authorized("amaro", "TEST00000001", "1/8/1", 1):
-            self.svc.release(op["op_id"], op["serial"])
-            return flow.execute(ADMIN, op["op_id"])
+        return flow.execute(ADMIN, op["op_id"])
 
     def test_discovery_and_proof_that_the_others_did_not_change(self):
         done = self.replace()
@@ -317,11 +269,10 @@ class Wire(TestCase):
             with self.subTest(word=word):
                 self.setUp()
                 op = self.approved()
-                self.svc.release(op["op_id"], op["serial"])
                 with mock.patch.object(replacer.parsers, "pending", answer), \
                         mock.patch.object(replacer.execute, "__kwdefaults__",
                                           dict(restore_only=False, sleep=lambda s: None)):
-                    done = self.svc.replacement.execute(ADMIN, op["op_id"])
+                    done = self.replace(op)
                 self.assertEqual(done["state"], "partial", done["result"])
                 self.assertIn(("descoberta", word), [(e["step"], e["outcome"]) for e in done["events"]])
                 self.assertNotIn(7, self.ids())
@@ -342,49 +293,7 @@ class Wire(TestCase):
             done = self.replace(op)
         self.assertEqual(done["state"], "uncertain")
         self.assertEqual(done["result"]["preservation"]["others"], ["global"])
-        self.assertIn("Não envie nada", done["result"]["message"])
-
-    def test_only_the_authorized_equipment_can_be_released_or_written(self):
-        neighbor = maintenance_lab(self.lab, "TEST00000009", "1/8/2", 9, "outra.lab")
-        simulated = self.lab.provisioning.channel("amaro")
-        data = self.fake_state()
-        data["responses"] = simulated.responses
-        self.save(data)
-        other = self.confirm(self.svc.replacement.prepare(ADMIN, neighbor))
-        with self.assertRaisesRegex(Conflict, "não autorizada"):
-            self.svc.release(other["op_id"], other["serial"])
-        with self.assertRaisesRegex(Blocked, "equipamento autorizado"):
-            self.svc.replacement.execute(ADMIN, other["op_id"])
-        self.assertFalse(self.svc.replacement.get(other["op_id"])["executable"])
-        self.assertEqual(self.fake_state()["received"], [])
-        with self.svc.db.transaction() as tx:
-            actions = [r["action"] for r in tx.all("SELECT action FROM audit")]
-        self.assertIn("maintenance.release_refused", actions)
-        self.assertIn("maintenance.blocked", actions)
-
-    def test_expired_window_blocks_even_with_release(self):
-        op = self.approved()
-        self.svc.release(op["op_id"], op["serial"])
-        with mock.patch.dict(os.environ, {"PREMIUM_WRITE_UNTIL": window(minutes=-1)}), \
-                self.assertRaisesRegex(Blocked, "READ_ONLY"):
-            self.svc.replacement.execute(ADMIN, op["op_id"])
-        self.assertEqual(self.fake_state()["received"], [])
-
-    def test_startup_audits_the_window_and_drops_leftover_releases(self):
-        self.svc.startup()
-        op = self.approved()
-        self.svc.release(op["op_id"], op["serial"])
-        with mock.patch.dict(os.environ, {"READ_ONLY": "true"}):
-            self.svc.startup()
-            self.assertIsNone(self.svc.releases.until("replace", op))
-        with self.svc.db.transaction() as tx:
-            self.assertEqual(tx.one("SELECT COUNT(*) AS n FROM audit WHERE action='write.enabled'")["n"], 1)
-
-    def test_every_other_onu_of_a_full_inventory_is_refused(self):
-        rows = [("amaro", f"TEST{n:08d}", f"1/8/{n % 16 + 1}", n // 16 + 1) for n in range(1000, 1278)]
-        self.assertEqual(len(rows), 278)
-        self.assertEqual([r for r in rows if writegate.permitted(*r)], [])
-        self.assertTrue(writegate.permitted(*LAB))
+        self.assertIn("Confira antes", done["result"]["message"])
 
     # Exatamente como ficou na auditoria de produção (operação b2e7ad55…, comando 1).
     OBSERVED = "%Info 20272: Enter configuration commands, one per line. End with CTRL/Z."
@@ -580,19 +489,6 @@ class Wire(TestCase):
                 with self.assertRaisesRegex(channel.Closed, "interrompida"):
                     call()
 
-    def test_one_release_across_both_flows(self):
-        op = self.approved()
-        self.svc.release(op["op_id"], op["serial"])
-        flow = self.svc.provisioning
-        other = flow.draft(ADMIN, plan())
-        other = flow.approve(ADMIN, dict(op_id=other["op_id"], serial=other["serial"],
-                                         commands_hash=other["commands_hash"], password=self.secret,
-                                         accept_warnings=True), "lab")
-        with authorized("amaro", "TEST00000001", "1/8/1", 1):
-            self.svc.release(other["op_id"], other["serial"])
-        with self.assertRaisesRegex(Conflict, "Sem liberação"):
-            self.svc.replacement.execute(ADMIN, op["op_id"])
-
 
 # Transcrição feita pelo administrador na C300 AMARO em 16/12/2026, sem alterações.
 TRANSCRIPT = """ZXAN#configure terminal
@@ -629,7 +525,7 @@ class RealTranscript(TestCase):
     def line(self, answers, size=None):
         """Canal real lendo os bytes dados, sem rede. `size` fragmenta a leitura."""
         commands = frozenset(c for c, _, _ in exchanges()) | {"end", "name copa.1"}
-        with mock.patch.dict(os.environ, opened(*self.GRANT)):
+        with mock.patch.dict(os.environ, OPERATIONAL):
             line = channel.ControlledChannel(dict(timeout=2), "a", "b", channel.Grant(*self.GRANT, commands))
         chunks = []
         for command, output, prompt in answers:
@@ -647,7 +543,7 @@ class RealTranscript(TestCase):
 
     def test_parser_reads_the_transcript_whole_or_in_pieces(self):
         for size in (None, 1, 7, 23):
-            with self.subTest(size=size), mock.patch.dict(os.environ, opened(*self.GRANT)), \
+            with self.subTest(size=size), mock.patch.dict(os.environ, OPERATIONAL), \
                     mock.patch("premium.zte.channel.time", NO_PACE):
                 line = self.line(exchanges(), size)
                 mode = "ZXAN#"
@@ -667,7 +563,7 @@ class RealTranscript(TestCase):
             for prompt in wrong:
                 if prompt == right:
                     continue
-                with self.subTest(step=step, prompt=prompt), mock.patch.dict(os.environ, opened(*self.GRANT)), \
+                with self.subTest(step=step, prompt=prompt), mock.patch.dict(os.environ, OPERATIONAL), \
                         mock.patch("premium.zte.channel.time", NO_PACE):
                     answers = real[:step] + [(real[step][0], real[step][1], prompt)]
                     line, sent = self.line(answers), []
@@ -683,7 +579,7 @@ class RealTranscript(TestCase):
                         line.send("end")
 
     def test_unreadable_prompt_times_out_without_further_commands(self):
-        with mock.patch.dict(os.environ, opened(*self.GRANT)), mock.patch("premium.zte.channel.time", NO_PACE):
+        with mock.patch.dict(os.environ, OPERATIONAL), mock.patch("premium.zte.channel.time", NO_PACE):
             line = self.line([("configure terminal", "", "OUTRA>")])
             line._term.read_nonblocking.side_effect = [
                 "configure terminal\r\nOUTRA>", pexpect.TIMEOUT("fim")]
@@ -726,7 +622,7 @@ class ManualTranscript(RealTranscript):
                       interface=commands[12:18], omci=commands[20:22])
         self.assertEqual(sum(replacer.commands(backup).values(), []), commands)  # o painel envia o mesmo
         for size in (None, 1, 11):
-            with self.subTest(size=size), mock.patch.dict(os.environ, opened(*self.GRANT)), \
+            with self.subTest(size=size), mock.patch.dict(os.environ, OPERATIONAL), \
                     mock.patch("premium.zte.channel.time", NO_PACE):
                 line = self.line(MANUAL, size)
                 line.grant = channel.Grant(*self.GRANT, frozenset(commands), removal=True)
@@ -748,7 +644,7 @@ class ManualTranscript(RealTranscript):
         self.assertEqual(replacer.parsers.pending(raw), [dict(pon="1/8/16", serial="MSTC0000A001")])
 
     def logout(self, *chunks):
-        with mock.patch.dict(os.environ, opened(*self.GRANT)), mock.patch("premium.zte.channel.time", NO_PACE):
+        with mock.patch.dict(os.environ, OPERATIONAL), mock.patch("premium.zte.channel.time", NO_PACE):
             line = channel.ControlledChannel(dict(timeout=2), "a", "b", channel.Grant(*self.GRANT, frozenset()))
             term = line._term = mock.Mock()
             term.read_nonblocking.side_effect = list(chunks)

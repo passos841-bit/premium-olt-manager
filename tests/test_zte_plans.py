@@ -2,7 +2,7 @@ import copy
 import unittest
 from unittest.mock import patch
 
-from premium.zte import fixture, simulate, PROTECTED
+from premium.zte import fixture, simulate
 from premium.zte.driver import allow
 from premium.zte.parsers import interface, omci
 
@@ -54,11 +54,6 @@ class Simulations(unittest.TestCase):
         self.snapshot["onus"].append(dict(serial=self.plan["serial"], pon="1/8/2", onu_id=2))
         with self.assertRaises(ValueError):
             simulate(self.plan, self.snapshot)
-        self.snapshot["onus"].clear()
-        for serial in PROTECTED:
-            self.snapshot["pending"][0]["serial"] = serial
-            with self.assertRaises(ValueError):
-                simulate(dict(self.plan, serial=serial), self.snapshot)
 
     def test_incomplete_or_stale_inventory(self):
         for flag in ("partial", "stale"):

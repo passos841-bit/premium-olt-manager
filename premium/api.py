@@ -31,22 +31,19 @@ ROUTES = {
     ("GET", "operation"): "Detalhe e auditoria de uma autorização",
     ("POST", "draft"): "Criar prévia de autorização",
     ("POST", "approve"): "Confirmação administrativa",
-    ("POST", "run_simulation"): "Executar no simulador (recusado em produção)",
+    ("POST", "run_simulation"): "Aplicar a autorização confirmada",
     ("POST", "check"): "Verificar a ONU por leitura",
     ("POST", "cancel"): "Cancelar prévia ou confirmação",
     ("POST", "resolve"): "Encerrar falha parcial após reconciliação",
     ("POST", "attest"): "Registrar conferência humana de internet",
     ("GET", "replacements"): "Reprovisionamentos individuais",
     ("GET", "replacement"): "Backup, prévia e auditoria de um reprovisionamento",
-    ("POST", "replace_start"): "Gerar backup e prévia em segundo plano (leitura)",
-    ("POST", "replace_confirm"): "Confirmar desautorização ou retomada",
+    ("POST", "replace_start"): "Gerar backup e prévia de uma operação (leitura)",
+    ("POST", "replace_run"): "Confirmar com senha e executar ou retomar",
+    ("POST", "onu_live"): "Consultar configuração e sinal agora",
     ("GET", "replacement_job"): "Progresso de uma leitura em segundo plano",
     ("GET", "replacement_jobs"): "Leituras em andamento",
-    ("POST", "replace_prepare"): "Obsoleta: orienta recarregar a página",
-    ("POST", "replace_approve"): "Obsoleta: orienta recarregar a página",
-    ("POST", "replace_run"): "Executar no simulador com liberação temporária",
     ("POST", "replace_verify"): "Conferir a situação por leitura",
-    ("POST", "replace_check"): "Obsoleta: orienta recarregar a página",
     ("POST", "replace_cancel"): "Cancelar o que não foi executado",
     ("POST", "replace_resolve"): "Encerrar pendência conferida"
 }
@@ -174,27 +171,26 @@ class Api:
         if route == "replacements":
             fields(data, ())
             return flow.listing()
-        if route in ("replace_prepare", "replace_approve", "replace_check"):
-            self.service.db.audit(user["username"], "panel.outdated_client", route)
-            raise Conflict("O painel foi atualizado. Recarregue a página (Ctrl+F5) e tente novamente.")
         if route == "replacement_jobs":
             fields(data, ())
             return flow.jobs.active()
         if route == "replacement_job":
             fields(data, ["job_id"])
             return flow.jobs.get(data["job_id"])
-        if route == "replace_start":
+        if route == "onu_live":
             fields(data, ["olt_id", "serial", "pon", "onu_id"])
+            return flow.live(user, data)
+        if route == "replace_start":
+            fields(data, ["olt_id", "serial", "pon", "onu_id", "kind", "params", "source"])
             return flow.start_prepare(user, data)
-        if route == "replace_confirm":
-            fields(data, ["op_id", "serial", "onu_id", "commands_hash", "password", "accept_outage"])
-            return flow.start_approve(user, data, ip)
+        if route == "replace_run":
+            fields(data, ["op_id", "serial", "commands_hash", "password"])
+            return flow.start_run(user, data, ip)
         if route == "replace_resolve":
             fields(data, ["op_id", "note"])
             return flow.resolve(user, data["op_id"], data["note"])
         fields(data, ["op_id"])
-        action = {"replacement": flow.get, "replace_run": lambda i: flow.start_execute(user, i),
-                  "replace_verify": lambda i: flow.start_check(user, i),
+        action = {"replacement": flow.get, "replace_verify": lambda i: flow.start_check(user, i),
                   "replace_cancel": lambda i: flow.cancel(user, i)}[route]
         return action(data["op_id"])
 
@@ -218,7 +214,7 @@ class Api:
         if route in ("options", "operations", "operation", "draft", "approve", "run_simulation", "check",
                      "cancel", "resolve", "attest"):
             return self._provisioning(user, route, data, ip)
-        if route.startswith("replace"):
+        if route.startswith("replace") or route == "onu_live":
             return self._replacement(user, route, data, ip)
         if route == "discover":
             fields(data, ["olt_id"])

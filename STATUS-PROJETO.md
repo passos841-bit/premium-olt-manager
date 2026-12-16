@@ -1,3 +1,11 @@
+# ESTADO ATUAL • 16/12/2026 • MODO OPERACIONAL (leia esta seção; o restante é histórico)
+
+- Painel escreve na OLT AMARO (`READ_ONLY=false`, `PREMIUM_WRITE_OLTS=amaro`, persistente). Desligar: `READ_ONLY=true docker compose up -d --no-deps panel`.
+- Operações iniciadas pelo administrador no navegador. Sem `write`.
+- **Pendente:** operação d26ec6a3 (copa.1) sem o `switchport-bind`; retomar em Provisionamento → Operações → Abrir → serial e senha → Retomar.
+- **Não observado na C300:** pergunta do `reboot`; resposta a alteração de nome/velocidade; digitação das duas linhas `security-mgmt` (>80 colunas, 38 ONUs `flow`). Resposta inesperada interrompe e fica na auditoria; corrigir pontualmente.
+- Retomada do trabalho: `python3 -m unittest discover -v; node --test tests/frontend.test.mjs; docker compose up -d`.
+
 # Estado do PREMIUM OLT MANAGER
 
 ## Fase 1 • 15/12/2026 UTC

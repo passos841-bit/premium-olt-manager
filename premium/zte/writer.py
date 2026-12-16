@@ -5,6 +5,7 @@ real (driver.py) continua apenas com leituras e não possui método de envio de 
 """
 import hashlib
 import re
+import time
 
 from . import parsers, plans
 from .simulator import SimulatedChannel
@@ -164,7 +165,7 @@ def require_writer(channel):
         raise Refused("Canal de escrita não reconhecido.")
 
 
-def execute(channel, plan, ports, record):
+def execute(channel, plan, ports, record, *, sleep=None):
     """Executa o plano aprovado. `record(passo, resultado, detalhe)` grava antes de prosseguir."""
     require_writer(channel)
     register, service = phases(plan)
@@ -193,6 +194,9 @@ def execute(channel, plan, ports, record):
         raise Aborted("O cadastro não pôde ser confirmado no ID aprovado. Serviço não aplicado.",
                       uncertain=False) from None
     record("conferência do cadastro", "confirmada", "ID pertence à ONU aprovada e está vazio")
+    from . import replacer
+    replacer._wait_omci(channel, dict(pon=plan["pon"], onu_id=plan["onu_id"], gpon_state="working"),
+                        record, sleep or time.sleep, new=True)
     _send(channel, plan, service, len(register) + 1, record)
     result = verify(channel, plan)
     if not (result["registered"] and result["configured"] and result["template"]):

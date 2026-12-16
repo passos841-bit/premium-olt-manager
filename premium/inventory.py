@@ -31,7 +31,6 @@ _ONU_KEYS = (
     "optical_at rx_dbm"
 )
 _OPTICAL = "onu_rx onu_tx olt_rx olt_tx up_loss down_loss".split()
-_PROTECTED = {"INVP0000A002", "MSTC0000A003"}
 _STATES = {"working", "LOS", "DyingGasp", "offline", "unknown"}
 _MESSAGES = {
     "LOS": ("critical", "Perda de sinal óptico."),
@@ -394,6 +393,19 @@ class Inventory:
                     "catalog=? WHERE id=?", at, at, _encode(catalog), olt_id,
                 )
 
+    def patch(self, olt_id, serial, present=None, **values):
+        """Reflete na ficha de UMA ONU o que uma operação ou consulta acabou de ler."""
+        with self.db.transaction(write=True) as tx:
+            tx.lock("inventory")
+            row = tx.one("SELECT seen,sample FROM onus WHERE olt_id=? AND serial=?", olt_id, serial)
+            if not row:
+                return
+            sample = json.loads(row["sample"])
+            sample.update(values, updated_at=now_iso())
+            seen = row["seen"] if present is None else int(present)
+            tx.execute("UPDATE onus SET seen=?,sample=? WHERE olt_id=? AND serial=?",
+                       seen, _encode(sample), olt_id, serial)
+
     def update_pending(self, olt_id, pending):
         """Resultado da busca avulsa: troca só as pendências, sem tocar em estados nem no rodízio."""
         with self.db.transaction(write=True) as tx:
@@ -475,7 +487,7 @@ class Inventory:
             # The same lock is held when importing a new inventory.
             tx.lock("inventory")
             row = _olt(tx, olt_id)
-            if serial in _PROTECTED or tx.one("SELECT serial FROM onus WHERE serial=?", serial):
+            if tx.one("SELECT serial FROM onus WHERE serial=?", serial):
                 raise Conflict("Serial já cadastrado.")
             pending = json.loads(row["catalog"]).get("pending", [])
             if not any(o["serial"] == serial and o["pon"] == pon for o in pending):

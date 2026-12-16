@@ -21,7 +21,7 @@ A aplicação não exige associação de operadores ao grupo docker. Os serviço
 
 ## Subir em loopback
 
-No diretório do projeto, conferir `.env.example`. A pilha usa READ_ONLY=true e PANEL_PORT; a escrita controlada só é aceita nas condições de ROTEIRO-TESTE-COPA1.md. Não há campo de senha no arquivo. O contexto Docker exclui dados de execução, configurações locais, testes, documentos de rede e histórico Git.
+No diretório do projeto, conferir `.env.example`. A pilha usa PANEL_PORT, READ_ONLY=false e PREMIUM_WRITE_OLTS=amaro (modo operacional; READ_ONLY=true desliga a escrita). Não há campo de senha no arquivo. O contexto Docker exclui dados de execução, configurações locais, testes, documentos de rede e histórico Git.
 
 ```sh
 docker version

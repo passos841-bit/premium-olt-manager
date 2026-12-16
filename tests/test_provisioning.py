@@ -43,7 +43,6 @@ class Base(TestCase):
         data = dict(op_id=op["op_id"], serial=op["serial"], commands_hash=op["commands_hash"],
                     password=self.secret["admin"], accept_warnings=True)
         approved = self.flow.approve(self.admin, dict(data, **changes), "lab")
-        self.flow.release(approved["op_id"], approved["serial"])
         return approved
 
     def ready(self, **changes):
@@ -308,9 +307,6 @@ class Production(Base):
         return svc
 
     def test_read_only_blocks_execution_after_full_approval(self):
-        patcher = mock.patch("premium.writegate.AUTHORIZED", ("amaro", "TEST00000001", "1/8/1", 1))
-        patcher.start()  # o equipamento do laboratório como autorizado, para chegar até a trava de leitura
-        self.addCleanup(patcher.stop)
         op = self.ready()
         self.assertEqual(op["state"], "approved")
         self.assertFalse(op["executable"])
@@ -372,8 +368,6 @@ class Http(Base):
         self.assertEqual(self.call("operator", "approve", confirm).status, 403)
         self.assertEqual(self.call("operator", "run_simulation", {"op_id": oid}).status, 403)
         self.assertEqual(self.call("admin", "approve", dict(confirm, password=self.secret["admin"])).status, 200)
-        self.assertEqual(self.call("admin", "run_simulation", {"op_id": oid}).status, 409)  # sem liberação
-        self.svc.release(oid, confirm["serial"])
         started = self.call("admin", "run_simulation", {"op_id": oid})
         self.assertEqual(started.status, 200, started.data)
         for _ in range(500):

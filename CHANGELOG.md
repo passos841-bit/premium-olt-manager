@@ -96,3 +96,11 @@
 ## 0.8.1 • 16/12/2026
 
 - Reprovisionamento espera a sincronização OMCI antes das linhas de serviço (erro real `%Code 63865` no switchport-bind).
+
+## 1.0.0 • 16/12/2026 — modo operacional
+
+- Escrita persistente por OLT; removidos o alvo fixo, a janela temporária e a liberação por terminal (`release`).
+- Pela ficha de qualquer ONU: consultar e sincronizar, alterar nome/descrição, alterar velocidade, reiniciar, reprovisionar, desautorizar e restaurar.
+- Backup genérico das linhas da própria ONU (279/279 aceitas), com união das quebras de 80 colunas.
+- Confirmação com serial e senha; pendência bloqueia só a própria ONU; autorização interrompida vira restauração retomável.
+- Migração 007. Busca automática de ONUs novas ao abrir o provisionamento.

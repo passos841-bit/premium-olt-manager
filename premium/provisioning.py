@@ -8,7 +8,7 @@ import re
 import time
 import uuid
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 from . import zte
 from .db import Conflict, DatabaseError, now_iso
@@ -61,21 +61,12 @@ class Provisioning:
         return self._channels.setdefault(oid, SimulatedChannel())
 
     def writable(self, op):
-        """Só o simulador, ou o equipamento autorizado enquanto a janela estiver aberta."""
-        return self.service.simulated or writegate.permitted(op["olt_id"], op["serial"], op["pon"], op["onu_id"])
-
-    def releasable(self, op, actor, event, action):
-        """Liberação só existe para o equipamento autorizado, mesmo com a escrita fechada."""
-        if self.service.simulated:
-            return
-        if (op["olt_id"], op["serial"], op["pon"], op["onu_id"]) != writegate.AUTHORIZED:
-            event(op["op_id"], actor, "liberação temporária", "recusada", "equipamento não autorizado")
-            self.db.audit(actor, action, op["olt_id"])
-            raise Conflict("Escrita não autorizada para este equipamento.")
+        """O simulador, ou uma OLT em modo operacional."""
+        return self.service.simulated or writegate.permitted(op["olt_id"])
 
     @contextmanager
     def writing(self, olt, grant, record):
-        """Canal para uma operação já liberada. Em produção fica fechado enquanto READ_ONLY=true."""
+        """Canal para uma operação confirmada. Fechado enquanto READ_ONLY=true."""
         if self.service.simulated:
             yield self.channel(olt["id"])
             return
@@ -94,12 +85,9 @@ class Provisioning:
     def refuse_if_closed(self, actor, op, event, action):
         if self.writable(op):
             return
-        other = writegate.is_open()
-        event(op["op_id"], actor, "execução", "bloqueada",
-              "equipamento não autorizado" if other else "READ_ONLY=true")
+        event(op["op_id"], actor, "execução", "bloqueada", "modo somente leitura")
         self.db.audit(actor, action, op["olt_id"])
-        raise Blocked("Escrita permitida apenas para o equipamento autorizado." if other else
-                      "Escrita desabilitada (READ_ONLY=true). Nenhum comando foi enviado à OLT.")
+        raise Blocked("Modo somente leitura (READ_ONLY) para esta OLT. Nenhum comando foi enviado.")
 
     @contextmanager
     def _reader(self, olt):
@@ -216,22 +204,8 @@ class Provisioning:
         with self.db.transaction() as tx:
             events = tx.all("SELECT seq,at,actor,step,outcome,detail FROM provision_events "
                             "WHERE op_id=? ORDER BY seq", op_id)
-        until = self.service.releases.until("provision", op) if op["state"] == "approved" else None
         return dict(op, events=events, register_commands=register, service_commands=service,
-                    executable=self.writable(op), released=bool(until), release_until=until)
-
-    def release(self, op_id, serial, actor="cli"):
-        op = self._load(op_id)
-        if op["state"] != "approved":
-            raise Conflict("Confirme a operação no painel antes de liberar.")
-        if serial != op["serial"]:
-            self._event(op_id, actor, "liberação temporária", "recusada", "serial digitado não corresponde")
-            raise Conflict("Serial digitado não corresponde.")
-        self.releasable(op, actor, self._event, "provision.release_refused")
-        until = self.service.releases.create("provision", op, actor)
-        self.db.audit(actor, "provision.released", f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]}')
-        self._event(op_id, actor, "liberação temporária", "criada", "uso único, um equipamento, 10 minutos")
-        return until
+                    executable=self.writable(op), simulated=self.service.simulated)
 
     # --- operações ------------------------------------------------------
     def draft(self, user, plan):
@@ -284,7 +258,6 @@ class Provisioning:
         if user["role"] != "admin" and op["actor"] != user["username"]:
             raise PermissionError("Permissão insuficiente.")
         self._state(op_id, op["state"], "cancelled")
-        self.service.releases.revoke(op_id)
         self._release(op)
         self._event(op_id, user["username"], "cancelamento", "cancelada")
         return self.get(op_id)
@@ -332,8 +305,6 @@ class Provisioning:
             raise Conflict("Confirme a operação antes de executar.")
         if writer.digest(op["plan"]) != op["commands_hash"]:
             raise Conflict("O template mudou depois da confirmação.")
-        if not self.service.releases.until("provision", op):
-            raise Conflict("Sem liberação temporária válida para este equipamento.")
         return op
 
     def start_execute(self, user, op_id):
@@ -359,10 +330,6 @@ class Provisioning:
             self.service.jobs.wait_turn(job)
         with self.service.scheduler.exclusive(olt["id"]):
             self._state(op_id, "approved", "executing")
-            if not self.service.releases.consume("provision", op):
-                self._state(op_id, "executing", "approved")
-                raise Conflict("Sem liberação temporária válida para este equipamento.")
-            record("liberação temporária", "consumida")
             state, message = "uncertain", "Falha inesperada durante a execução."
             sent = None
             try:
@@ -391,6 +358,12 @@ class Provisioning:
                 self._state(op_id, "executing", state)
         if state in ("authorized", "failed"):
             self._release(op)
+        if state == "authorized" and not self.service.simulated:
+            with suppress(Conflict):  # coleta desabilitada: a ONU aparece na próxima leitura manual
+                self.service.scheduler.request(olt["id"], actor)  # traz a ONU nova para o inventário
+        if state in ("partial", "uncertain"):
+            self.service.replacement.adopt(op, actor)
+            message += " Retome em “Operações em ONUs autorizadas”."
         self._result(op_id, "message", message)
         self.db.audit(actor, "provision." + state, f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]}')
         return self.get(op_id)

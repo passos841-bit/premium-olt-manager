@@ -40,7 +40,6 @@ def main():
         sub.add_parser(action)
     sub.add_parser("admin").add_argument("username")
     sub.add_parser("verify").add_argument("folder", type=Path)
-    sub.add_parser("release").add_argument("op_id")
     mark = sub.add_parser("fingerprint")
     mark.add_argument("file", type=Path)
     mark.add_argument("--compare", nargs=2, metavar=("PORTA", "ID"))
@@ -61,23 +60,11 @@ def main():
     svc = Service(Database(settings.database_url()))
     if args.action == "init":
         svc.initialize()
-        print("Estrutura inicializada. Somente leitura.")
-    elif args.action == "release":
-        value = input("Digite o serial do equipamento para liberar: ").strip().upper()
-        try:
-            manual = svc.release(args.op_id, value)
-        except (Conflict, ValueError) as exc:
-            sys.exit(str(exc))
-        print("Liberação de uso único criada: somente este equipamento, por 10 minutos. "
-              "Com READ_ONLY=true a escrita na OLT real continua bloqueada.")
-        print("\nGuarde o roteiro manual antes de executar:\n" + manual)
+        print("Estrutura inicializada.")
     elif args.action == "write-status":
         status = svc.write_status()
-        print("Escrita:", f'HABILITADA até {status["until"]:%d/%m %H:%M} UTC' if status["open"] else "desabilitada")
-        print(f'ONUs no inventário: {status["total"]} | autorizada presente: {status["authorized"]} | '
-              f'aceitariam escrita agora: {status["permitted"]} | bloqueadas: {status["total"] - status["permitted"]}')
-        if status["permitted"] > 1:
-            sys.exit(3)
+        print("Modo operacional:", ", ".join(status["olts"]) if status["open"] else "desligado (somente leitura)")
+        print(f'ONUs no inventário: {status["total"]} | operáveis pelo painel: {status["permitted"]}')
     elif args.action == "fingerprint":
         from . import fingerprint
         olt = svc.lookup("amaro")

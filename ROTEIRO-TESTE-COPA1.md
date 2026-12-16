@@ -1,3 +1,5 @@
+> Histórico: o teste com alvo único e liberação pelo terminal foi substituído pelo modo operacional (STATUS-PROJETO.md).
+
 # Roteiro do primeiro teste real • copa.1
 
 **Situação:** teste manual concluído; teste pelo painel preparado e aguardando o administrador ativar.

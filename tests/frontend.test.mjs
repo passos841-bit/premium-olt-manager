@@ -160,7 +160,7 @@ test('autorização: nada é pré-escolhido pelo serial e leitores não têm ace
   assert.doesNotMatch(listing('pending',baseQuery(),data.pending,{role:'viewer'}).markup,/data-action="simulate"/)
   const page = provision(data,user).markup
   assert.match(page,/execução acontece somente no simulador/)
-  assert.match(provision(prepare({...snapshot,simulated:false}),user).markup,/nenhuma configuração é enviada à OLT/)
+  assert.match(provision(prepare({...snapshot,simulated:false}),user).markup,/nada é enviado à OLT/)
   for (const text of ['TEST00000001','Slot','Porta GPON','1/8/1','Vista desde','Buscar agora']) assert.ok(page.includes(text),text)
   const options = laboratory('svc.provisioning.options("amaro", "1/8/1")')
   const form = planForm(row,options,data.templates).markup
@@ -187,7 +187,7 @@ test('autorização: prévia, confirmação, bloqueio em produção e verificaç
   assert.doesNotMatch(op.register_commands.concat(op.service_commands).join('\n'),/\bwrite\b/)
   assert.doesNotMatch(operationView(op,{role:'operator',username:'o'}).markup,/approve-form/)
   const blocked = operationView({...op,state:'approved',executable:false},user).markup
-  assert.match(blocked,/bloqueada por READ_ONLY=true/)
+  assert.match(blocked,/modo somente leitura/)
   assert.doesNotMatch(blocked,/data-action="run-op"/)
   assert.match(operationView({...op,state:'approved'},user).markup,/data-action="run-op"/)
   const good = {checked:true,registered:true,configured:true,template:true,gpon_state:'working',onu_rx:-19.5,internet:'nao_verificada'}
@@ -264,20 +264,21 @@ test('gráfico de Rx: períodos, lacunas sem leitura e perda de sinal real', () 
 test('reprovisionamento: só admin, conteúdo escapado e sem execução em produção', async () => {
   const { maintenance, replacementView } = await import('../frontend/maintenance.js')
   assert.equal(maintenance({olts:[],simulated:false}, {role:'operator'}), null)
-  const op = {op_id:'a'.repeat(32), state:'approved', executable:false, released:false, result:{}, events:[],
+  const op = {op_id:'a'.repeat(32), kind:'remove', state:'preview', executable:false, result:{}, events:[],
     backup:{serial:'TEST00000007', pon:'1/8/2', onu_id:7, name:'<img src=x>', model:'M', template:'veip-v1', vlan:10, user_vlan:10,
       upload:'U', download:'D', registration:'onu 7 type M sn TEST00000007', interface:['name <img src=x>'], omci:[], gpon_state:'working', onu_rx:null, taken_at:'2026-12-16T00:00:00Z'},
     commands:{deprovision:['no onu 7'], register:[], service:[]}}
   const page = replacementView(op).markup
   assert.doesNotMatch(page, /<img/)
-  assert.match(page, /bloqueada por READ_ONLY=true/)
-  assert.doesNotMatch(page, /data-action="replace-run"/)
+  assert.match(page, /modo somente leitura/)
+  assert.doesNotMatch(page, /replace-run-form/)
+  assert.match(replacementView({...op, executable:true}).markup, /replace-run-form/)
   assert.doesNotMatch(page, /undefined|NaN|\[object Object\]/)
 })
 
 test('rotas que leem a OLT não desistem antes do servidor', async () => {
   const { OLT_READS, timeoutFor } = await import('../frontend/ui.js')
-  for (const route of ['approve','check','discover']) {
+  for (const route of ['approve','check','discover','onu_live']) {
     assert.ok(OLT_READS.includes(route), route)
     assert.ok(timeoutFor(route) > 300000, route + ' precisa cobrir a espera da trava de sessão')
   }
