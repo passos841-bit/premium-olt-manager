@@ -12,6 +12,7 @@ from contextlib import contextmanager
 
 from . import zte
 from .db import Conflict, DatabaseError, now_iso
+from . import writegate
 from .zte import channel as controlled, parsers, plans, writer
 from .zte.simulator import SimulatedChannel
 
@@ -59,8 +60,18 @@ class Provisioning:
             raise Blocked("Não há simulador em produção.")
         return self._channels.setdefault(oid, SimulatedChannel())
 
-    def writable(self):
-        return self.service.simulated or controlled.enabled()
+    def writable(self, op):
+        """Só o simulador, ou o equipamento autorizado enquanto a janela estiver aberta."""
+        return self.service.simulated or writegate.permitted(op["olt_id"], op["serial"], op["pon"], op["onu_id"])
+
+    def releasable(self, op, actor, event, action):
+        """Liberação só existe para o equipamento autorizado, mesmo com a escrita fechada."""
+        if self.service.simulated:
+            return
+        if (op["olt_id"], op["serial"], op["pon"], op["onu_id"]) != writegate.AUTHORIZED:
+            event(op["op_id"], actor, "liberação temporária", "recusada", "equipamento não autorizado")
+            self.db.audit(actor, action, op["olt_id"])
+            raise Conflict("Escrita não autorizada para este equipamento.")
 
     @contextmanager
     def writing(self, olt, grant):
@@ -76,15 +87,14 @@ class Provisioning:
             yield channel
 
     def refuse_if_closed(self, actor, op, event, action):
-        if (not self.service.simulated and controlled.enabled()
-                and not controlled.permitted(op["serial"], op["pon"], op["onu_id"])):
-            event(op["op_id"], actor, "execução", "bloqueada", "equipamento fora do alvo do servidor")
-            self.db.audit(actor, action, op["olt_id"])
-            raise Blocked("Escrita permitida apenas para o equipamento alvo definido no servidor.")
-        if not self.writable():
-            event(op["op_id"], actor, "execução", "bloqueada", "READ_ONLY=true")
-            self.db.audit(actor, action, op["olt_id"])
-            raise Blocked("Escrita desabilitada (READ_ONLY=true). Nenhum comando foi enviado à OLT.")
+        if self.writable(op):
+            return
+        other = writegate.is_open()
+        event(op["op_id"], actor, "execução", "bloqueada",
+              "equipamento não autorizado" if other else "READ_ONLY=true")
+        self.db.audit(actor, action, op["olt_id"])
+        raise Blocked("Escrita permitida apenas para o equipamento autorizado." if other else
+                      "Escrita desabilitada (READ_ONLY=true). Nenhum comando foi enviado à OLT.")
 
     @contextmanager
     def _reader(self, olt):
@@ -203,7 +213,7 @@ class Provisioning:
                             "WHERE op_id=? ORDER BY seq", op_id)
         until = self.service.releases.until("provision", op) if op["state"] == "approved" else None
         return dict(op, events=events, register_commands=register, service_commands=service,
-                    executable=self.writable(), released=bool(until), release_until=until)
+                    executable=self.writable(op), released=bool(until), release_until=until)
 
     def release(self, op_id, serial, actor="cli"):
         op = self._load(op_id)
@@ -212,6 +222,7 @@ class Provisioning:
         if serial != op["serial"]:
             self._event(op_id, actor, "liberação temporária", "recusada", "serial digitado não corresponde")
             raise Conflict("Serial digitado não corresponde.")
+        self.releasable(op, actor, self._event, "provision.release_refused")
         until = self.service.releases.create("provision", op, actor)
         self.db.audit(actor, "provision.released", f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]}')
         self._event(op_id, actor, "liberação temporária", "criada", "uso único, um equipamento, 10 minutos")
@@ -332,7 +343,7 @@ class Provisioning:
         snapshot = self.inventory.snapshot(olt["id"])
         zte.simulate(plan, snapshot)
         commands = sum(writer.phases(plan), [])
-        grant = controlled.Grant(plan["serial"], plan["pon"], plan["onu_id"], frozenset(commands))
+        grant = controlled.Grant(olt["id"], plan["serial"], plan["pon"], plan["onu_id"], frozenset(commands))
 
         def record(step, outcome, detail=""):
             self._event(op_id, actor, step, outcome, detail)

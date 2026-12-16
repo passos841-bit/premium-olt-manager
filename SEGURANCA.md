@@ -63,3 +63,9 @@ Passa a existir código capaz de configurar a OLT. Ele está no contêiner, fech
 - Limites da auditoria: a liberação pela linha de comando é registrada como `cli`, sem identidade individual; o mesmo administrador pode preparar e confirmar.
 - Resposta inesperada da OLT é guardada (até 120 caracteres) no evento. Os comandos não carregam senhas.
 - `premium fingerprint` grava apenas hashes; nenhum texto de configuração.
+
+## Habilitação controlada (Fase 23)
+
+Substitui a descrição de trava das fases 21 e 22. Alvo fixo em `premium/writegate.py`; ambiente só confirma e define prazo (até 4 h). Camadas independentes: subida do painel, criação da liberação, início da execução, abertura do canal, cada envio (alvo e prazo) e contexto de cada comando (porta e ONU). Somente o serviço `panel` pode receber `READ_ONLY=false` no compose; backup, prepare e mcp são fixos em `true`.
+
+**Limites.** Root no servidor pode alterar código e ambiente. As travas garantem o que o painel envia, não o que a OLT faz. Terminal e SmartOLT continuam fora do controle do painel.

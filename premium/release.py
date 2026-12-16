@@ -38,6 +38,10 @@ class Releases:
             tx.lock("provision")
             return tx.execute(f"UPDATE write_release SET used_at=? WHERE {clause}", now_iso(), *values).rowcount == 1
 
+    def revoke_all(self):
+        with self.db.transaction(write=True) as tx:
+            tx.execute("DELETE FROM write_release")
+
     def revoke(self, op_id):
         with self.db.transaction(write=True) as tx:
             tx.execute("DELETE FROM write_release WHERE op_id=?", op_id)

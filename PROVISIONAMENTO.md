@@ -188,7 +188,7 @@ Estados: preview, approved, executing, completed, failed, partial, uncertain, re
 
 Módulo `premium/zte/channel.py`. O executor de leitura (`driver.py`) não mudou.
 
-**Fechado em produção.** O canal exige `READ_ONLY=false`. O painel recusa iniciar assim (`settings.py`), portanto hoje ele não pode ser aberto na implantação. Habilitar escrita exige mudar essa linha numa fase própria, com autorização específica.
+**Fechado em produção.** Desde a Fase 23 o painel aceita `READ_ONLY=false` somente com o alvo fixo no código e um prazo (ver `ROTEIRO-TESTE-COPA1.md`). A implantação continua em `READ_ONLY=true` e a habilitação nunca foi ativada.
 
 **Para abrir (quando autorizado):** confirmação administrativa; liberação criada no servidor (`python -m premium release <op_id>`), uma por vez, presa a operação, OLT, serial, porta, ID e hash, 10 minutos, um uso; backup gravado antes do primeiro envio (configuração da ONU no reprovisionamento, ocupação da porta na autorização). O canal só aceita os comandos da prévia, um único `no onu` e um único cadastro. Falha de envio encerra o canal: nada é reenviado nem reconectado no meio de um bloco. O comando `release` imprime o roteiro manual.
 

@@ -9,7 +9,7 @@ x-app: &app
     - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
   pids_limit: 100
   environment: &env
-    READ_ONLY: "${READ_ONLY:-true}"
+    READ_ONLY: "true"
     PREMIUM_POSTGRES: "1"
     SECRETS_DIR: /run/premium
     DEVICE_SECRETS: /run/devices
@@ -56,6 +56,12 @@ services:
     <<: *app
     restart: unless-stopped
     init: true
+    # Só o painel pode receber escrita. Sem variáveis no comando, sobe somente leitura.
+    environment:
+      <<: *env
+      READ_ONLY: "${READ_ONLY:-true}"
+      PREMIUM_WRITE_TARGET: "${PREMIUM_WRITE_TARGET:-}"
+      PREMIUM_WRITE_UNTIL: "${PREMIUM_WRITE_UNTIL:-}"
     depends_on:
       db: {condition: service_healthy}
     networks: [database, management]

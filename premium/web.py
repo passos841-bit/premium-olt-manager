@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from . import writegate
 from . import settings
 from .api import Api, COOKIE, MAX_BODY, ROUTES
 from .db import Database, DatabaseError
@@ -51,7 +52,7 @@ def application(service):
         try:
             with service.db.transaction() as tx:
                 tx.one("SELECT COUNT(*) FROM schema_changes")
-            return {"ready": True, "read_only": True}
+            return {"ready": True, "read_only": not writegate.is_open()}
         except DatabaseError:
             return JSONResponse({"ready": False}, status_code=503)
 
@@ -78,4 +79,6 @@ def application(service):
 
 
 def create_app():
-    return application(Service(Database(settings.database_url())))
+    service = Service(Database(settings.database_url()))
+    service.startup()
+    return application(service)

@@ -28,6 +28,6 @@ O laboratório instalado oferece a CLI e o núcleo do serviço. A interface HTTP
 
 ## Limites de operação
 
-A AMARO inicia com coleta desligada e estado desconhecido. O processo só abre SSH após vínculo local dos segredos, verificação de chave e habilitação da leitura no cadastro. READ_ONLY é obrigatório e a execução de configuração está ausente. A prévia gera texto e uma reserva temporária local. Os dois seriais históricos protegidos nunca são candidatos.
+A AMARO inicia com coleta desligada e estado desconhecido. O processo só abre SSH após vínculo local dos segredos, verificação de chave e habilitação da leitura no cadastro. A implantação roda com READ_ONLY=true. Existe um canal de escrita controlada, desativado, restrito a uma única ONU de teste (ver SEGURANCA.md). A prévia gera texto e uma reserva temporária local. Os dois seriais históricos protegidos nunca são candidatos.
 
 A sessão de desenvolvimento protegeu .git e .agents contra gravação. Use `scripts/git-local log --oneline` para ver a história em .local-history. Execute `scripts/install-skills` em contexto com acesso de escrita a .agents para instalar as 14 skills de skills-local. Não publique este repositório nem os inventários.

@@ -1,12 +1,13 @@
 """Canal de escrita controlada para UMA operação liberada. Fechado enquanto READ_ONLY=true.
 
+Quando e para quem abre: premium/writegate.py.
+
 O executor de leitura (driver.py) não muda. Este módulo acrescenta `send` numa sessão à parte,
 com a mesma chave de host fixada e a mesma exclusão por equipamento, e só aceita os comandos da
 prévia aprovada. Nunca repete um envio nem reconecta no meio de um bloco de configuração.
 
 Os prompts e respostas do modo de configuração ainda não foram observados na C300 real.
 """
-import os
 import re
 import time
 from contextlib import contextmanager
@@ -14,26 +15,14 @@ from dataclasses import dataclass
 
 import pexpect
 
+from .. import writegate
 from . import driver, writer
 
+# Linhas aceitas dentro do contexto da própria ONU.
+_SERVICE = re.compile(r"(name|description|tcont|gemport|service-port|service|switchport-bind|flow|"
+                      r"vlan-filter-mode|vlan-filter) .+")
+
 _PROMPT = re.compile(r"(?m)^ZXAN(?:\([a-z0-9_-]+\))?#[ \t]*\Z")
-
-
-def target():
-    """O único equipamento que o servidor aceita escrever: PREMIUM_WRITE_TARGET=serial,porta,id."""
-    parts = os.getenv("PREMIUM_WRITE_TARGET", "").split(",")
-    if len(parts) != 3 or not parts[2].isascii() or not parts[2].isdigit():
-        return None
-    return parts[0], parts[1], int(parts[2])
-
-
-def enabled():
-    """Duas travas independentes: READ_ONLY=false e um alvo nomeado."""
-    return os.getenv("READ_ONLY", "true").strip().lower() == "false" and target() is not None
-
-
-def permitted(serial, pon, onu_id):
-    return enabled() and target() == (serial, pon, onu_id)
 
 
 class Closed(RuntimeError):
@@ -43,6 +32,7 @@ class Closed(RuntimeError):
 @dataclass(frozen=True)
 class Grant:
     """O que uma liberação consumida permite: um equipamento e uma lista fechada de comandos."""
+    olt: str
     serial: str
     pon: str
     onu_id: int
@@ -52,16 +42,41 @@ class Grant:
 
 class ControlledChannel(driver._Session):
     def __init__(self, olt, password, enable, grant):
-        if not enabled():
+        if not writegate.is_open():
             raise Closed("Escrita desabilitada (READ_ONLY=true).")
         if type(grant) is not Grant:
             raise Closed("Canal sem liberação.")
-        if not permitted(grant.serial, grant.pon, grant.onu_id):
+        if not writegate.permitted(grant.olt, grant.serial, grant.pon, grant.onu_id):
             raise Closed("Equipamento diferente do alvo autorizado no servidor.")
         super().__init__(olt, password, enable)
         self.grant = grant
         self.sent = []
         self.broken = False
+        self._context = None  # None, "config", "port" (porta do alvo) ou "onu" (a própria ONU)
+
+    def _next_context(self, command):
+        """Segunda conferência, independente da prévia: onde cada comando pode ser dado.
+
+        Só se entra na porta do alvo e na ONU do alvo. Na porta, apenas retirar ou cadastrar o alvo.
+        """
+        g, where = self.grant, self._context
+        index = f"gpon-onu_{g.pon}:{g.onu_id}"
+        if where is None and command == "configure terminal":
+            return "config"
+        if where is not None and command == "end":
+            return None
+        if where in ("port", "onu") and command == "exit":
+            return "config"
+        if where == "config" and command == f"interface gpon-olt_{g.pon}":
+            return "port"
+        if where == "config" and command in (f"interface {index}", f"pon-onu-mng {index}"):
+            return "onu"
+        if where == "port" and (command == f"no onu {g.onu_id}" or re.fullmatch(
+                rf"onu {g.onu_id} type \S+ sn {re.escape(g.serial)}", command)):
+            return "port"
+        if where == "onu" and _SERVICE.fullmatch(command):
+            return "onu"
+        raise Closed("Comando fora do equipamento liberado.")
 
     def _permit(self, command):
         g = self.grant
@@ -82,9 +97,11 @@ class ControlledChannel(driver._Session):
 
     def send(self, command):
         """Envia um comando permitido e devolve (saída, prompt). Qualquer falha fecha o canal."""
-        if self.broken or not enabled():
+        if self.broken or not writegate.permitted(self.grant.olt, self.grant.serial, self.grant.pon,
+                                                  self.grant.onu_id):
             raise Closed("Sessão de escrita interrompida.")
         self._permit(command)
+        context = self._next_context(command)
         try:
             if self._term is None:
                 if command != "configure terminal":
@@ -94,7 +111,9 @@ class ControlledChannel(driver._Session):
             self.sent.append(command)  # antes do envio: a partir daqui pode ter sido aplicado
             self.commands += 1
             self._term.sendline(command)
-            return self._answer(command)
+            answer = self._answer(command)
+            self._context = context
+            return answer
         except BaseException:
             self.broken = True
             self.close()
@@ -117,7 +136,7 @@ class ControlledChannel(driver._Session):
 
 @contextmanager
 def open_channel(olt, password, enable, grant):
-    if not enabled():
+    if not writegate.is_open():
         raise Closed("Escrita desabilitada (READ_ONLY=true).")
     with driver._turn((olt["host"], olt["ssh_port"])):
         channel = ControlledChannel(olt, password, enable, grant)

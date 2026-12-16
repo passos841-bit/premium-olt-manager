@@ -308,6 +308,9 @@ class Production(Base):
         return svc
 
     def test_read_only_blocks_execution_after_full_approval(self):
+        patcher = mock.patch("premium.writegate.AUTHORIZED", ("amaro", "TEST00000001", "1/8/1", 1))
+        patcher.start()  # o equipamento do laboratório como autorizado, para chegar até a trava de leitura
+        self.addCleanup(patcher.stop)
         op = self.ready()
         self.assertEqual(op["state"], "approved")
         self.assertFalse(op["executable"])

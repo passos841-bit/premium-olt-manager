@@ -26,20 +26,43 @@ O teste desautoriza, redescobre e reautoriza a mesma ONU. As outras 278 têm de 
 7. **ReceitaNet:** confirmar se há cadastro ou automação ligada à copa.1; suspender se houver.
 8. Ninguém executa `write` na OLT enquanto a ONU estiver removida (o painel não envia).
 9. Sem alarmes na porta 1/8/16 e nenhuma ONU pendente em `show gpon onu uncfg`.
-10. Fase de habilitação concluída (abaixo).
+10. Comandos de ativação e desativação (abaixo) à mão.
 
-## Habilitação (ainda não feita; hoje o painel não permite executar)
-- `premium/settings.py` recusa `READ_ONLY=false`: passar a aceitar somente junto de um alvo.
-- `compose.yaml` não repassa `PREMIUM_WRITE_TARGET`: incluir.
-- Publicar com `READ_ONLY=false` e `PREMIUM_WRITE_TARGET=MSTC0000A001,1/8/16,7`.
-- Ao terminar, com sucesso ou não: voltar a `READ_ONLY=true`, remover o alvo, publicar e conferir. Manter aberto somente enquanto houver recuperação pendente.
+## Ativar e desativar a escrita
+Preparado na Fase 23 e **nunca ativado em produção**. Somente o `panel` recebe a escrita; o alvo está fixo no código. Nada é gravado em arquivo: basta subir sem as variáveis para voltar a somente leitura.
+
+Antes, conferir que não há leitura em andamento (`docker top premium-olt-manager-panel-1 | grep -c /usr/bin/ssh` deve dar 0).
+
+**ATIVAR** (somente com a execução aprovada; janela de 2 horas, máximo aceito 4)
+```bash
+cd /root/premium-olt-manager
+READ_ONLY=false \
+PREMIUM_WRITE_TARGET=amaro,MSTC0000A001,1/8/16,7 \
+PREMIUM_WRITE_UNTIL=$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ) \
+docker compose up -d --no-deps panel
+docker compose exec panel python -m premium write-status
+```
+Esperado: `HABILITADA até …` e `ONUs no inventário: 279 | autorizada presente: 1 | aceitariam escrita agora: 1 | bloqueadas: 278`. **Qualquer outro número: desativar.**
+
+**DESATIVAR** (sempre ao terminar, com sucesso ou não)
+```bash
+cd /root/premium-olt-manager
+env -u READ_ONLY -u PREMIUM_WRITE_TARGET -u PREMIUM_WRITE_UNTIL docker compose up -d --no-deps --force-recreate panel
+docker compose exec panel python -m premium write-status
+curl -ks https://127.0.0.1:8443/health
+```
+Esperado: `desabilitada`, `aceitariam escrita agora: 0` e `"read_only":true`.
+
+- Não colocar essas variáveis em `.env` nem exportar no shell.
+- Vencido o prazo, o canal para de aceitar envios, inclusive no meio de uma operação (que fica `partial`/`uncertain`). Para recuperar, ativar de novo. Não iniciar a execução com menos de 30 minutos restantes.
+- Ao voltar a somente leitura, liberações pendentes são apagadas. A janela aberta fica na auditoria (`write.enabled`).
 
 ## Execução pelo painel
 Menu **Manutenção**. Um único passo fora do painel: a liberação, no servidor, de propósito.
 
 **Preparar**
 1. `docker compose ps` (três serviços healthy) e `docker compose exec backup python -m premium backup`.
-2. "Gerar backup e prévia" de 1/8/16, ID 7. Conferir: serial MSTC0000A001, 9 linhas, VLAN 10 e os comandos abaixo.
+2. **Ativar a escrita** (acima). Depois, "Gerar backup e prévia" de 1/8/16, ID 7. Conferir: serial MSTC0000A001, 9 linhas, VLAN 10 e os comandos abaixo.
 3. Confirmar: serial, ID, senha e a interrupção.
 4. No servidor: `docker compose exec panel python -m premium release <op_id>`, digitar `MSTC0000A001`, guardar o roteiro impresso. 10 minutos, um uso. "Atualizar" no painel.
 5. Clicar em **Desautorizar e reautorizar**. Não desligar a ONU nem recriar containers.
@@ -58,7 +81,7 @@ Cadastrar, além disso, registra padrões da C300 se aparecerem (linhas sem serv
 
 **Encerrar**
 6. No local: PPPoE/DHCP e navegação. No SmartOLT e ReceitaNet: registro inalterado.
-7. Voltar a `READ_ONLY=true` e registrar as evidências.
+7. **Desativar a escrita** (acima) e registrar as evidências.
 
 **Se a descoberta falhar:** conferir energia e fibra, "Conferir por leitura", confirmar de novo, nova liberação, executar. A retomada recadastra **sem** exigir a descoberta, para devolver o serviço. O formato real de uma linha pendente na C300 ainda não foi capturado; se for diferente do esperado, é neste ponto que o teste para. Nesse caso, copiar a saída de `show gpon onu uncfg` no terminal antes de retomar.
 
@@ -94,7 +117,8 @@ end
 
 ## O que limita o efeito a esta ONU
 - Lista fechada acima; um único `no onu 7` e um único cadastro, com este serial.
-- O servidor recusa qualquer outro equipamento (`PREMIUM_WRITE_TARGET`), mesmo confirmado e liberado.
+- O alvo está fixo no código: outro equipamento não recebe liberação, não executa, não abre o canal, e o painel nem inicia se o ambiente nomear outro.
+- O canal só entra na porta e na ONU do alvo; na porta, só retira ou cadastra essa ONU.
 - Antes do primeiro envio a configuração é relida e tem de ser idêntica ao backup; serial em outro lugar interrompe.
 - As demais ONUs da porta 1/8/16 são relidas entre as fases.
 - A própria execução compara, antes e depois, as outras 278 ONUs, os cadastros e o restante dos blocos de todas as portas e a configuração global; qualquer diferença mantém a operação aberta.
@@ -106,7 +130,7 @@ Regra geral: **não reiniciar a OLT, não usar `write`, não repetir `no onu`, n
 
 | Situação | O que fazer |
 |---|---|
-| Resultado `failed` | A ONU não foi alterada. Encerrar o teste e voltar a READ_ONLY=true. |
+| Resultado `failed` | A ONU não foi alterada. Encerrar o teste e desativar a escrita. |
 | `partial` ou `uncertain` | "Conferir por leitura"; confirmar de novo (serial, ID, senha); nova liberação; executar. Envia só o que falta, sem desautorizar. |
 | Falhou duas vezes | Parar pelo painel e fazer manualmente (abaixo). |
 | Painel ou servidor indisponível | Manual, com a cópia do roteiro. |

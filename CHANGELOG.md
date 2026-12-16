@@ -76,3 +76,7 @@
 ## 0.6.2 • 16/12/2026
 
 - Reprovisionamento: etapa de descoberta antes de recadastrar e comprovação automática de que o restante da configuração não mudou.
+
+## 0.7.0 • 16/12/2026
+
+- Habilitação controlada de escrita, preparada e desativada: alvo único no código, janela com prazo, somente no serviço panel; `premium write-status`.

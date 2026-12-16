@@ -5,6 +5,7 @@ import json
 from dataclasses import dataclass
 from http.cookies import SimpleCookie, CookieError
 from .auth import RateLimited
+from . import writegate
 from .db import Conflict, DatabaseError
 from .service import PLAN_FIELDS, fields, require
 
@@ -102,7 +103,7 @@ class Api:
             if route == "login":
                 fields(data, ["username", "password"])
                 token = auth.login(data["username"], data["password"], ip)
-                return Reply(200, dict(auth.user(token), csrf=csrf(token), read_only=True), token)
+                return Reply(200, dict(auth.user(token), csrf=csrf(token), read_only=not writegate.is_open()), token)
             cookies = SimpleCookie()
             cookies.load(headers.get("cookie", ""))
             token = cookies[COOKIE].value if COOKIE in cookies else ""
@@ -113,7 +114,7 @@ class Api:
                     headers.get("x-csrf-token", "").encode(), csrf(token).encode()):
                 return bad(403, "Proteção de sessão inválida.")
             if route == "me":
-                return Reply(200, dict(user, csrf=csrf(token), read_only=True))
+                return Reply(200, dict(user, csrf=csrf(token), read_only=not writegate.is_open()))
             if route == "logout":
                 auth.logout(token)
                 return Reply(200, {"message": "Sessão encerrada."}, "")

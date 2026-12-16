@@ -1,6 +1,6 @@
 // Campos trocados com a API. Não persistir a sessão ou os dados do inventário no navegador.
 export type Role = 'admin' | 'operator' | 'viewer'
-export type Session = {username:string; role:Role; csrf:string; read_only:true}
+export type Session = {username:string; role:Role; csrf:string; read_only:boolean}
 export type OnuState = 'working' | 'LOS' | 'DyingGasp' | 'offline' | 'unknown'
 export type TemplateId = 'veip-v1' | 'flow-v1' | 'flow-1ge-v1'
 export type Device = {
@@ -28,7 +28,7 @@ export type Plan = Address & {
   shelf:number; slot:number; onu_id:number; name:string; description:string; model:string
   user_vlan:number; vlan:number; upload:string; download:string; template:TemplateId
 }
-export type Simulation = {commands:string[]; read_only:true; message:string}
+export type Simulation = {commands:string[]; read_only:boolean; message:string}
 export type Optical = {
   olt_rx?:number | null; olt_tx?:number | null; onu_rx?:number | null; onu_tx?:number | null
   up_loss?:number | null; down_loss?:number | null
@@ -72,7 +72,7 @@ export type Operation = OperationSummary & {
 }
 export type Scoped<T> = T & {olt_id:string}
 export type Overview = {
-  simulated:boolean; read_only:true; olts:Olt[]; onus:Onu[]; pending:Pending[]
+  simulated:boolean; read_only:boolean; olts:Olt[]; onus:Onu[]; pending:Pending[]
   cards:Scoped<{rack:number; shelf:number; slot:number; configured:string; actual:string; ports:number; status:string}>[]
   ports:Scoped<{rack:number; pon:string; admin:'enabled' | 'disabled' | 'unknown'}>[]
   models:Scoped<{name:string}>[]

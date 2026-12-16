@@ -96,7 +96,7 @@ class Replacement:
                  if op["state"] in ("approved", "recovery") else None)
         op["result"].pop("fingerprint", None)  # só hashes, de uso interno
         return dict(op, simulated=self.service.simulated, events=events, commands=replacer.commands(op["backup"]), released=bool(until),
-                    release_until=until, executable=self.provisioning.writable())
+                    release_until=until, executable=self.provisioning.writable(op))
 
     def _request(self, data):
         """Conferências que não precisam da OLT: erros aparecem na hora."""
@@ -263,6 +263,7 @@ class Replacement:
         if serial != op["serial"]:
             self._event(op_id, actor, "liberação temporária", "recusada", "serial digitado não corresponde")
             raise Conflict("Serial digitado não corresponde.")
+        self.provisioning.releasable(op, actor, self._event, "maintenance.release_refused")
         until = self.service.releases.create("replace", op, actor)
         self.db.audit(actor, "maintenance.released", f'{op["olt_id"]} {op["pon"]}:{op["onu_id"]}')
         self._event(op_id, actor, "liberação temporária", "criada", "uso único, um equipamento, 10 minutos")
@@ -290,7 +291,7 @@ class Replacement:
         restore = state == "recovery"
         plan = replacer.commands(backup)
         allowed = plan["register"] + plan["service"] + ([] if restore else plan["deprovision"])
-        grant = controlled.Grant(op["serial"], op["pon"], op["onu_id"], frozenset(allowed), removal=not restore)
+        grant = controlled.Grant(olt["id"], op["serial"], op["pon"], op["onu_id"], frozenset(allowed), removal=not restore)
 
         def record(step, outcome, detail=""):
             self._event(op_id, actor, step, outcome, detail)

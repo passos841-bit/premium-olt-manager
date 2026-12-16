@@ -19,6 +19,7 @@ export function maintenance(data,user) {
   return html`<section class="card setup"><div class="section-head"><h2>Reprovisionamento individual</h2></div>
     <p class="info">${icon('alert',16)} Desautorizar derruba o cliente até a restauração. ${data.simulated
       ? 'Laboratório: somente o simulador é alterado.'
+      : data.read_only===false ? 'ESCRITA HABILITADA somente para a ONU de teste autorizada no servidor.'
       : 'READ_ONLY=true: gera backup e prévia por leitura; nada é alterado na OLT.'}</p>
     <form id="replace-form" method="post"><div class="fields">
       <label>OLT<select name="olt_id" required>${online.map(o=>html`<option value="${o.id}">${o.name}</option>`)}</select></label>

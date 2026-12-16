@@ -36,7 +36,7 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog="python -m premium")
     sub = parser.add_subparsers(dest="action", required=True)
-    for action in ("init", "backup", "daily", "status", "compare", "validate", "maintain", "storage"):
+    for action in ("init", "backup", "daily", "status", "compare", "validate", "maintain", "storage", "write-status"):
         sub.add_parser(action)
     sub.add_parser("admin").add_argument("username")
     sub.add_parser("verify").add_argument("folder", type=Path)
@@ -71,6 +71,13 @@ def main():
         print("Liberação de uso único criada: somente este equipamento, por 10 minutos. "
               "Com READ_ONLY=true a escrita na OLT real continua bloqueada.")
         print("\nGuarde o roteiro manual antes de executar:\n" + manual)
+    elif args.action == "write-status":
+        status = svc.write_status()
+        print("Escrita:", f'HABILITADA até {status["until"]:%d/%m %H:%M} UTC' if status["open"] else "desabilitada")
+        print(f'ONUs no inventário: {status["total"]} | autorizada presente: {status["authorized"]} | '
+              f'aceitariam escrita agora: {status["permitted"]} | bloqueadas: {status["total"] - status["permitted"]}')
+        if status["permitted"] > 1:
+            sys.exit(3)
     elif args.action == "fingerprint":
         from . import fingerprint
         olt = svc.lookup("amaro")

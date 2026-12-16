@@ -6,12 +6,13 @@ import tempfile
 import time
 import types
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import TestCase, mock
 
 import pexpect
 
-from premium import fingerprint, settings
+from premium import fingerprint, settings, writegate
 from premium.db import Conflict
 from premium.provisioning import Blocked
 from premium.service import Service
@@ -25,37 +26,110 @@ ADMIN = dict(username="admin", role="admin")
 TARGET = "TEST00000007"
 PORTS = {f"1/8/{n}" for n in range(1, 17)}
 SPAWN = pexpect.spawn  # o original, antes de qualquer substituição
+LAB = ("amaro", TARGET, "1/8/2", 7)
+
+
+def window(minutes=60):
+    return (datetime.now(timezone.utc) + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def opened(olt, serial, pon, onu_id, **extra):
+    """Ambiente de uma janela de escrita para o alvo dado."""
+    return dict(dict(READ_ONLY="false", PREMIUM_WRITE_TARGET=f"{olt},{serial},{pon},{onu_id}",
+                     PREMIUM_WRITE_UNTIL=window()), **extra)
+
+
+@contextmanager
+def authorized(olt, serial, pon, onu_id):
+    with mock.patch.object(writegate, "AUTHORIZED", (olt, serial, pon, onu_id)), \
+            mock.patch.dict(os.environ, opened(olt, serial, pon, onu_id)):
+        yield
+
+
 NO_PACE = types.SimpleNamespace(sleep=lambda s: None, monotonic=time.monotonic)
 
 
 class Gate(TestCase):
+    REAL = writegate.AUTHORIZED
+
+    def grant(self, olt="amaro", serial="MSTC0000A001", pon="1/8/16", onu_id=7):
+        return channel.Grant(olt, serial, pon, onu_id, frozenset({"configure terminal"}))
+
+    def refused(self, env, grant=None):
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch("premium.zte.driver.pexpect.spawn") as ssh:
+            with self.assertRaises(channel.Closed):
+                channel.ControlledChannel({}, "x", "y", grant or self.grant())
+            ssh.assert_not_called()
+
+    def test_the_authorized_equipment_is_the_test_onu(self):
+        self.assertEqual(self.REAL, ("amaro", "MSTC0000A001", "1/8/16", 7))
+
     def test_closed_unless_read_only_is_exactly_false(self):
-        grant = channel.Grant("TEST00000007", "1/8/2", 7, frozenset({"configure terminal"}))
         for value in ("true", "TRUE", "", "0", "no", "off", None):
-            env = {"PREMIUM_WRITE_TARGET": "TEST00000007,1/8/2,7"}
+            env = opened(*self.REAL)
+            del env["READ_ONLY"]
             if value is not None:
                 env["READ_ONLY"] = value
-            with mock.patch.dict(os.environ, env, clear=True), \
-                    mock.patch("premium.zte.driver.pexpect.spawn") as ssh:
-                with self.assertRaises(channel.Closed):
-                    channel.ControlledChannel({}, "x", "y", grant)
-                with self.assertRaises(channel.Closed):
-                    with channel.open_channel(dict(host="192.0.2.1", ssh_port=22), "x", "y", grant):
-                        self.fail("abriu")
-                ssh.assert_not_called()
+            self.refused(env)
+
+    def test_environment_cannot_choose_another_equipment(self):
+        for other in (("amaro", "MSTC0000A005", "1/8/16", 4), ("amaro", "MSTC0000A001", "1/8/16", 4),
+                      ("amaro", "MSTC0000A001", "1/8/15", 7), ("outra", "MSTC0000A001", "1/8/16", 7)):
+            env = opened(*other)
+            self.refused(env, self.grant(*other))
+            self.refused(opened(*self.REAL), self.grant(*other))
+            with mock.patch.dict(os.environ, env, clear=True), self.assertRaisesRegex(RuntimeError, "READ_ONLY"):
+                settings.database_url()
+
+    def test_window_is_mandatory_limited_and_expires(self):
+        for until in ("", "amanhã", window(minutes=-1), window(minutes=5 * 60)):
+            self.refused(opened(*self.REAL, PREMIUM_WRITE_UNTIL=until))
+        for until, starts in ((window(), True), (window(minutes=-1), True), (window(minutes=5 * 60), False),
+                              ("", False)):
+            with mock.patch.dict(os.environ, opened(*self.REAL, PREMIUM_WRITE_UNTIL=until,
+                                                    PREMIUM_SQLITE=":memory:"), clear=True):
+                if starts:
+                    self.assertEqual(settings.database_url(), ":memory:")
+                else:
+                    with self.assertRaises(RuntimeError):
+                        settings.database_url()
 
     def test_read_only_false_alone_is_not_enough(self):
         with mock.patch.dict(os.environ, {"READ_ONLY": "false"}, clear=True):
-            self.assertFalse(channel.enabled())
-
-    def test_application_refuses_to_start_with_writing_enabled(self):
-        with mock.patch.dict(os.environ, {"READ_ONLY": "false"}), \
-                self.assertRaisesRegex(RuntimeError, "READ_ONLY=true"):
-            settings.database_url()
+            self.assertFalse(writegate.is_open())
+            with self.assertRaisesRegex(RuntimeError, "READ_ONLY"):
+                settings.database_url()
 
     def test_no_grant_no_channel(self):
-        with mock.patch.dict(os.environ, {"READ_ONLY": "false"}), self.assertRaises(channel.Closed):
+        with mock.patch.dict(os.environ, opened(*self.REAL), clear=True), self.assertRaises(channel.Closed):
             channel.ControlledChannel({}, "x", "y", None)
+
+    def test_context_never_leaves_the_target(self):
+        """Mesmo com a lista de comandos adulterada, outra porta ou ONU é recusada."""
+        line = object.__new__(channel.ControlledChannel)
+        line.grant = self.grant()
+
+        def walk(commands):
+            line._context = None
+            for command in commands:
+                line._context = line._next_context(command)
+
+        walk(["configure terminal", "interface gpon-olt_1/8/16", "no onu 7",
+              "onu 7 type HGU-MITRA/ASKY sn MSTC0000A001", "exit", "interface gpon-onu_1/8/16:7", "name x", "exit",
+              "pon-onu-mng gpon-onu_1/8/16:7", "switchport-bind switch_0/1 veip 1", "exit", "end"])
+        inside_port = ["configure terminal", "interface gpon-olt_1/8/16"]
+        inside_onu = ["configure terminal", "interface gpon-onu_1/8/16:7"]
+        for bad in (["configure terminal", "interface gpon-olt_1/8/2"],
+                    ["configure terminal", "interface gpon-onu_1/8/16:4"],
+                    ["configure terminal", "pon-onu-mng gpon-onu_1/8/16:70"],
+                    ["configure terminal", "no onu 7"], ["configure terminal", "name x"],
+                    inside_port + ["no onu 4"], inside_port + ["name x"], inside_port + ["shutdown"],
+                    inside_port + ["onu 7 type A sn MSTC0000A005"], inside_port + ["onu 4 type A sn MSTC0000A001"],
+                    inside_port + ["interface gpon-olt_1/8/1"], inside_onu + ["no onu 7"],
+                    inside_onu + ["interface gpon-onu_1/8/16:4"], inside_onu + ["shutdown"],
+                    ["interface gpon-olt_1/8/16"], ["write"]):
+            with self.assertRaises(channel.Closed, msg=bad):
+                walk(bad)
 
 
 class Wire(TestCase):
@@ -83,8 +157,8 @@ class Wire(TestCase):
             options["env"] = dict(options["env"], PYTHONPATH=str(ROOT))
             return SPAWN(sys.executable, ["-u", "-m", "tests.fake_c300", str(self.state)], cwd=str(ROOT), **options)
 
-        for patcher in (mock.patch.dict(os.environ, {"READ_ONLY": "false"}),
-                        mock.patch.dict(os.environ, {"PREMIUM_WRITE_TARGET": f"{TARGET},1/8/2,7"}),
+        for patcher in (mock.patch.object(writegate, "AUTHORIZED", LAB),
+                        mock.patch.dict(os.environ, opened(*LAB)),
                         mock.patch("premium.zte.driver.pexpect.spawn", fake),
                         mock.patch("premium.zte.driver.time", NO_PACE),
                         mock.patch("premium.zte.channel.time", NO_PACE),
@@ -220,8 +294,8 @@ class Wire(TestCase):
         op = flow.draft(ADMIN, plan())
         op = flow.approve(ADMIN, dict(op_id=op["op_id"], serial=op["serial"], commands_hash=op["commands_hash"],
                                       password=self.secret, accept_warnings=True), "lab")
-        self.svc.release(op["op_id"], op["serial"])
-        with mock.patch.dict(os.environ, {"PREMIUM_WRITE_TARGET": "TEST00000001,1/8/1,1"}):
+        with authorized("amaro", "TEST00000001", "1/8/1", 1):
+            self.svc.release(op["op_id"], op["serial"])
             return flow.execute(ADMIN, op["op_id"])
 
     def test_discovery_and_proof_that_the_others_did_not_change(self):
@@ -269,16 +343,47 @@ class Wire(TestCase):
         self.assertEqual(done["result"]["preservation"]["others"], ["global"])
         self.assertIn("Não envie nada", done["result"]["message"])
 
-    def test_only_the_server_target_can_be_written(self):
+    def test_only_the_authorized_equipment_can_be_released_or_written(self):
+        neighbor = maintenance_lab(self.lab, "TEST00000009", "1/8/2", 9, "outra.lab")
+        simulated = self.lab.provisioning.channel("amaro")
+        data = self.fake_state()
+        data["responses"] = simulated.responses
+        self.save(data)
+        other = self.confirm(self.svc.replacement.prepare(ADMIN, neighbor))
+        with self.assertRaisesRegex(Conflict, "não autorizada"):
+            self.svc.release(other["op_id"], other["serial"])
+        with self.assertRaisesRegex(Blocked, "equipamento autorizado"):
+            self.svc.replacement.execute(ADMIN, other["op_id"])
+        self.assertFalse(self.svc.replacement.get(other["op_id"])["executable"])
+        self.assertEqual(self.fake_state()["received"], [])
+        with self.svc.db.transaction() as tx:
+            actions = [r["action"] for r in tx.all("SELECT action FROM audit")]
+        self.assertIn("maintenance.release_refused", actions)
+        self.assertIn("maintenance.blocked", actions)
+
+    def test_expired_window_blocks_even_with_release(self):
         op = self.approved()
         self.svc.release(op["op_id"], op["serial"])
-        for other in ("TEST00000008,1/8/2,8", f"{TARGET},1/8/2,8", "TEST00000008,1/8/2,7", "", "x"):
-            with mock.patch.dict(os.environ, {"PREMIUM_WRITE_TARGET": other}), self.assertRaises(Blocked):
-                self.svc.replacement.execute(ADMIN, op["op_id"])
-        self.assertEqual((self.fake_state()["received"], self.sessions >= 1), ([], True))
-        done = self.svc.replacement.execute(ADMIN, op["op_id"])
-        self.assertEqual(done["state"], "completed")
-        self.assertIn(("liberação temporária", "consumida"), [(e["step"], e["outcome"]) for e in done["events"]])
+        with mock.patch.dict(os.environ, {"PREMIUM_WRITE_UNTIL": window(minutes=-1)}), \
+                self.assertRaisesRegex(Blocked, "READ_ONLY"):
+            self.svc.replacement.execute(ADMIN, op["op_id"])
+        self.assertEqual(self.fake_state()["received"], [])
+
+    def test_startup_audits_the_window_and_drops_leftover_releases(self):
+        self.svc.startup()
+        op = self.approved()
+        self.svc.release(op["op_id"], op["serial"])
+        with mock.patch.dict(os.environ, {"READ_ONLY": "true"}):
+            self.svc.startup()
+            self.assertIsNone(self.svc.releases.until("replace", op))
+        with self.svc.db.transaction() as tx:
+            self.assertEqual(tx.one("SELECT COUNT(*) AS n FROM audit WHERE action='write.enabled'")["n"], 1)
+
+    def test_every_other_onu_of_a_full_inventory_is_refused(self):
+        rows = [("amaro", f"TEST{n:08d}", f"1/8/{n % 16 + 1}", n // 16 + 1) for n in range(1000, 1278)]
+        self.assertEqual(len(rows), 278)
+        self.assertEqual([r for r in rows if writegate.permitted(*r)], [])
+        self.assertTrue(writegate.permitted(*LAB))
 
     def test_unexpected_answer_is_kept_for_diagnosis(self):
         self.set(faults={8: "error"})
@@ -319,7 +424,7 @@ class Wire(TestCase):
     def test_closed_list_single_removal_and_dead_after_failure(self):
         backup = self.svc.replacement.prepare(ADMIN, self.target)["backup"]
         commands = frozenset(sum(replacer.commands(backup).values(), []))
-        grant = channel.Grant(TARGET, "1/8/2", 7, commands, removal=True)
+        grant = channel.Grant("amaro", TARGET, "1/8/2", 7, commands, removal=True)
         device, login, enable = self.svc.scheduler.load(None)
         with channel.open_channel(device, login, enable, grant) as line:
             for bad in ("write", "no onu 8", "reboot", "interface gpon-olt_1/8/1", "configure terminal\nwrite", None):
@@ -347,7 +452,8 @@ class Wire(TestCase):
         other = flow.approve(ADMIN, dict(op_id=other["op_id"], serial=other["serial"],
                                          commands_hash=other["commands_hash"], password=self.secret,
                                          accept_warnings=True), "lab")
-        self.svc.release(other["op_id"], other["serial"])
+        with authorized("amaro", "TEST00000001", "1/8/1", 1):
+            self.svc.release(other["op_id"], other["serial"])
         with self.assertRaisesRegex(Conflict, "Sem liberação"):
             self.svc.replacement.execute(ADMIN, op["op_id"])
 

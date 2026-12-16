@@ -323,3 +323,15 @@ READ_ONLY=true. Na OLT, somente leituras. Nenhuma escrita, desautorização ou r
 **Não comprovado.** Formato real de ONU pendente em `show gpon onu uncfg`; modo de configuração; SmartOLT e ReceitaNet.
 
 **Falta.** Administrador revisar ROTEIRO-TESTE-COPA1.md e autorizar a habilitação e a execução.
+
+## Fase 23 • Habilitação controlada preparada, NÃO ativada • 16/12/2026
+
+**Autorizado pelo administrador:** aprovar o roteiro da Fase 22 e preparar a habilitação só para copa.1. **Não autorizado ainda:** ativar a escrita ou executar o teste. Produção em READ_ONLY=true; nenhuma escrita; na OLT, somente coletas normais.
+
+**Feito.** writegate.py (alvo fixo e janela), settings.py, compose.yaml (só o panel), contexto de comandos no canal, liberação recusada a outros equipamentos, auditoria da janela, `premium write-status`, avisos corretos na tela, comandos de ativar/desativar no roteiro.
+
+**Evidências.** 221 testes Python (47 PostgreSQL ignorados); 106 de 106 no PostgreSQL isolado; 16 frontend; browser.cjs. Container sem rede com o inventário real: 278 de 278 recusadas em permissão, abertura de canal, ambiente e comandos; alvo aceito. Subida ensaiada isolada: alvo exato sobe habilitado; outro alvo ou sem prazo não sobe; prazo vencido sobe somente leitura. `docker compose config` conferido com e sem as variáveis. Produção publicada: write-status 0 de 279.
+
+**Não testado.** Os comandos de ativação na implantação real (não executados de propósito). C300 em modo de configuração.
+
+**Retomada.** ROTEIRO-TESTE-COPA1.md; aguardar aprovação de data e hora da execução.

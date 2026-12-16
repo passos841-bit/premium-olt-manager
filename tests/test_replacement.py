@@ -314,9 +314,12 @@ class Production(TestCase):
             op = flow.prepare(ADMIN, target)
             op = flow.approve(ADMIN, dict(op_id=op["op_id"], serial=TARGET, onu_id=7, password=secret,
                                           commands_hash=op["commands_hash"], accept_outage=True), "lab")
-            flow.release(op["op_id"], TARGET)
-            with self.assertRaisesRegex(Blocked, "READ_ONLY"):
-                flow.execute(ADMIN, op["op_id"])
+            with self.assertRaisesRegex(Conflict, "não autorizada"):
+                flow.release(op["op_id"], TARGET)  # não é o equipamento autorizado no código
+            with mock.patch("premium.writegate.AUTHORIZED", ("amaro", TARGET, "1/8/2", 7)):
+                flow.release(op["op_id"], TARGET)
+                with self.assertRaisesRegex(Blocked, "READ_ONLY"):
+                    flow.execute(ADMIN, op["op_id"])
         self.assertEqual(fake.sent, [])
         self.assertTrue(all(c.startswith("show ") for c in fake.commands))
         self.assertFalse(op["executable"])

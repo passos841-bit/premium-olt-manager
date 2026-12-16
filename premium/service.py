@@ -1,5 +1,5 @@
 """Shared authorization and application operations, independent of HTTP."""
-from . import settings, zte
+from . import settings, writegate, zte
 from .auth import Auth
 from .db import Conflict, Database
 from .inventory import Inventory
@@ -54,6 +54,25 @@ class Service:
         return ("Para desfazer à mão, somente depois de conferir o serial no ID:\n"
                 f'configure terminal\ninterface gpon-olt_{op["pon"]}\nno onu {op["onu_id"]}\nexit\nend')
 
+    def startup(self):
+        """Na subida do painel: registra a janela de escrita, ou descarta liberações que sobraram."""
+        if writegate.is_open():
+            olt, serial, pon, onu_id = writegate.AUTHORIZED
+            self.db.audit("sistema", "write.enabled",
+                          f"{olt} {pon}:{onu_id} {serial} até {writegate.until():%H:%M} UTC")
+        else:
+            self.releases.revoke_all()
+
+    def write_status(self):
+        """Quantas ONUs do inventário aceitariam escrita agora. Só lê o banco."""
+        with self.db.transaction() as tx:
+            rows = tx.all("SELECT olt_id,serial,pon,onu_id FROM onus WHERE seen=1")
+        return dict(open=writegate.is_open(), until=writegate.until(), total=len(rows),
+                    authorized=sum((r["olt_id"], r["serial"], r["pon"], r["onu_id"]) == writegate.AUTHORIZED
+                                   for r in rows),
+                    permitted=sum(writegate.permitted(r["olt_id"], r["serial"], r["pon"], r["onu_id"])
+                                  for r in rows))
+
     def lookup(self, oid):
         if not isinstance(oid, str) or not settings.SLUG.fullmatch(oid):
             raise ValueError("Identificador de OLT inválido.")
@@ -95,7 +114,7 @@ class Service:
             from .backup import listings
             backups = listings(settings.BACKUPS)
         return dict(result, olts=olts, templates=settings.TEMPLATES, backups=backups,
-                    simulated=self.simulated, read_only=True)
+                    simulated=self.simulated, read_only=not writegate.is_open())
 
     def discover(self, user, oid):
         """Busca avulsa de ONUs não autorizadas: um único comando de leitura."""
@@ -154,6 +173,6 @@ class Service:
             self.db.audit(actor, "simulation.rejected", oid)
             raise
         self.db.audit(actor, "simulation.preview", oid)
-        return {"commands": commands, "read_only": True,
+        return {"commands": commands, "read_only": not writegate.is_open(),
                 "message": ("Simulação concluída. ID reservado por 5 minutos. " if reserve else
                             "Prévia sem reserva. ") + "Nenhum comando foi enviado à OLT."}

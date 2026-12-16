@@ -8,6 +8,8 @@ import stat
 from pathlib import Path
 from urllib.parse import quote
 
+from . import writegate
+
 ROOT = Path(__file__).resolve().parents[1]
 SECRETS = Path(os.getenv("SECRETS_DIR", ROOT / ".state/secrets"))
 BACKUPS = Path(os.getenv("BACKUP_DIR", ROOT / ".state/backups"))
@@ -74,8 +76,10 @@ def credentials(olt, root=Path(os.getenv("DEVICE_SECRETS", SECRETS))):
 
 
 def database_url():
-    if os.getenv("READ_ONLY", "true").lower() != "true":
-        raise RuntimeError("Esta versão exige READ_ONLY=true.")
+    mode = os.getenv("READ_ONLY", "true").strip().lower()
+    if mode != "true" and not (mode == "false" and writegate.configured()):
+        raise RuntimeError("Use READ_ONLY=true. Escrita exige o alvo autorizado no código em "
+                           "PREMIUM_WRITE_TARGET e PREMIUM_WRITE_UNTIL em até 4 horas.")
     if os.getenv("PREMIUM_POSTGRES") == "1":
         password = quote(secret(SECRETS / "app_db"), safe="")
         return f"postgresql://premium:{password}@db:5432/premium"

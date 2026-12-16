@@ -18,6 +18,7 @@ export function provision(data,user,chosen='') {
   const online = data.olts.filter(o=>o.status==='online')
   return html`<p class="info">${icon('lock',16)} ${data.simulated
       ? 'Laboratório: a execução acontece somente no simulador.'
+      : data.read_only===false ? 'ESCRITA HABILITADA somente para a ONU de teste autorizada no servidor.'
       : 'READ_ONLY=true: é possível preparar e confirmar, mas nenhuma configuração é enviada à OLT.'}</p>
   <section class="card setup"><div class="section-head"><h2>ONUs não autorizadas</h2>
       <div>${online.map(o=>html`<button type="button" class="small" data-action="discover" data-olt="${o.id}">Buscar agora · ${o.name}</button>`)}</div></div>
