@@ -1,5 +1,9 @@
 # Histórico
 
+Versionamento semântico (ver docs/PUBLICACAO.md). A primeira versão oficial é a **1.0.0**. As entradas
+0.x são pré-lançamentos; as 0.9.0 a 0.9.6 foram numeradas 1.0.0 a 1.6.0 nas notas internas de 16/12/2026
+e foram renumeradas para não colidir com a versão oficial.
+
 ## 0.1.0 • 15/12/2026 • laboratório
 
 - Preparação local, referências históricas e 14 skills técnicas com validação de estrutura.
@@ -97,7 +101,7 @@
 
 - Reprovisionamento espera a sincronização OMCI antes das linhas de serviço (erro real `%Code 63865` no switchport-bind).
 
-## 1.0.0 • 16/12/2026 — modo operacional
+## 0.9.0 • 16/12/2026 — modo operacional
 
 - Escrita persistente por OLT; removidos o alvo fixo, a janela temporária e a liberação por terminal (`release`).
 - Pela ficha de qualquer ONU: consultar e sincronizar, alterar nome/descrição, alterar velocidade, reiniciar, reprovisionar, desautorizar e restaurar.
@@ -105,20 +109,20 @@
 - Confirmação com serial e senha; pendência bloqueia só a própria ONU; autorização interrompida vira restauração retomável.
 - Migração 007. Busca automática de ONUs novas ao abrir o provisionamento.
 
-## 1.1.0 • 16/12/2026 — desempenho
+## 0.9.1 • 16/12/2026 — desempenho
 
 - Operações leem só a porta e o ID da ONU; fim das leituras da configuração completa e das 16 portas.
 - Backup individual reaproveitado quando igual à configuração atual.
 - Operações e consultas do administrador interrompem a coleta automática.
 - Barra de progresso real na execução.
 
-## 1.2.0 • 16/12/2026 — desautorização definitiva
+## 0.9.2 • 16/12/2026 — desautorização definitiva
 
 - Desautorizar exclui a ONU da OLT e do inventário, sem backup individual nem restauração; nunca fica pendente.
 - A lista de não autorizadas é atualizada em seguida e a ONU pode ser autorizada como nova.
 - Backups históricos e backup diário mantidos.
 
-## 1.3.0 • 16/12/2026 — HGU recusada com 63865-GPONRM
+## 0.9.3 • 16/12/2026 — HGU recusada com 63865-GPONRM
 
 - Autorização recusada no switchport-bind não oferece repetição: oferece diagnóstico e Recuperar VEIP.
 - Recuperar VEIP: confirmação (serial, senha, aceite do reinício), envia só o que falta, reinicia só a HGU
@@ -126,20 +130,29 @@
 - Confere configuração, GPON e OMCC; cadastra a ONU e a tira das não autorizadas. Navegação não é declarada.
 - A pergunta do reboot respondida é somente "Confirm to reboot? [yes/no]:".
 
-## 1.4.0 • 16/12/2026 — reprovisionamento com recuperação da VEIP
+## 0.9.4 • 16/12/2026 — reprovisionamento com recuperação da VEIP
 
 - Reprovisionar recusado com 63865 para e oferece o mesmo Recuperar VEIP (confirmação antes do reboot),
   sem nova desautorização nem novo cadastro.
 - Ao concluir: GPON, OMCC e Rx na mensagem, inventário atualizado na hora. Navegação não é declarada.
 
-## 1.5.0 • 16/12/2026 — pendências finais
+## 0.9.5 • 16/12/2026 — pendências finais
 
 - Telas e janela da ONU atualizadas após cada operação, sem recarregar; medição antiga é marcada como tal.
 - Óptica: potência fora da faixa física (Rx -40 a -3 dBm, Tx -10 a +10 dBm) é descartada, não registrada.
 - Renomear e reiniciar leem só o necessário (2 leituras na prévia), sem backup.
 - Aviso antigo do reinício removido; "Configuração lida em" formatada.
 
-## 1.6.0 • 16/12/2026 — acesso pelo domínio
+## 0.9.6 • 16/12/2026 — acesso pelo domínio
 
 - Host https://olt.quicks.cc aceito, além de localhost e 127.0.0.1 (sem curinga).
 - Limite de tentativas pelo domínio usa o IP informado pela Cloudflare (CF-Connecting-IP).
+
+## 1.0.0 • 18/12/2026 — primeira versão oficial
+
+- Consolida o código validado na OLT real: desautorizar (exclusão definitiva), descoberta automática, autorizar,
+  recuperação da VEIP (63865-GPONRM), reprovisionar, reiniciar e alterar nome. Alterar velocidade existe,
+  mas ainda não foi testada na OLT real.
+- Painel acessível por domínio próprio atrás de proxy reverso; hosts permitidos sem curinga.
+- Preparação para publicação em repositório privado: .gitignore completo, .env.example fictício, auditoria
+  de segredos (scripts/auditar-publicacao), guia de versionamento, commits e autenticação (docs/PUBLICACAO.md).

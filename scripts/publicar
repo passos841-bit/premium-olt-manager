@@ -1,0 +1,17 @@
+#!/bin/sh
+# Publica main e as tags no GitHub depois de conferir tudo. Não aceita token na URL.
+set -eu
+cd "$(dirname "$0")/.."
+test -d .git || { echo "Execute na cópia publicável (com .git), não no repositório local .local-history."; exit 1; }
+test -z "$(git status --porcelain)" || { echo "Há alterações não commitadas."; exit 1; }
+url="$(git remote get-url origin)"
+case "$url" in git@github.com:passos841-bit/premium-olt-manager.git|https://github.com/passos841-bit/premium-olt-manager.git) ;;
+  *) echo "Remoto inesperado ou com credencial."; exit 1;; esac
+scripts/auditar-publicacao
+echo "Commits: $(git rev-list --count HEAD)  Versão: $(cat VERSION)  Tags: $(git tag | tr '\n' ' ')"
+git log --oneline -3
+printf 'Digite PUBLICAR para enviar ao repositório privado: '
+read -r answer
+test "$answer" = PUBLICAR || { echo "Cancelado."; exit 1; }
+git push -u origin main
+git push origin --tags

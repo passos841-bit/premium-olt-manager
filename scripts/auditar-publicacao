@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Auditoria antes de publicar. Saída censurada: nunca imprime o valor encontrado.
+
+Gitleaks (histórico completo e arquivos versionados) + verificações próprias:
+chaves/certificados, URL de banco com senha, tokens, e-mails, e valores reais bloqueados por hash.
+Uso: scripts/auditar-publicacao   (GITLEAKS=/caminho/gitleaks se não estiver no PATH)
+"""
+import collections, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+GITDIR = ROOT / ".git" if (ROOT / ".git").exists() else ROOT / ".local-history"
+BLOCKED = {l.strip() for l in (ROOT / "scripts/valores-bloqueados.sha256").read_text().splitlines()
+           if l.strip() and not l.startswith("#")}
+RULES = {
+    "chave privada ou certificado": r"-----BEGIN [A-Z ]*(PRIVATE KEY|CERTIFICATE)",
+    "url com senha": r"(?i)(postgres(ql)?|mysql|redis|amqp|https?)://[^\s:@/{}$]+:[^\s@/{}$]{3,}@",
+    "token conhecido": r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-\w+|sk-[A-Za-z0-9]{20,})",
+    "e-mail": r"(?<![\w.%+-])(?!git@github\.com)[A-Za-z0-9._%+-]+@(?!example\.|anthropic\.com|openai\.com|users\.noreply\.github\.com)[A-Za-z0-9-]+\.[a-z]{2,}",
+}
+IP = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+SERIAL = re.compile(r"\b[A-Z]{4}[0-9A-F]{8}\b")
+
+
+def git(*args):
+    return subprocess.run(["git", f"--git-dir={GITDIR}", *args], capture_output=True, check=True).stdout
+
+
+def texts():
+    """(rótulo, texto) de cada versão de cada arquivo em todas as referências, mais mensagens de commit."""
+    seen = set()
+    for rev in git("rev-list", "--all").decode().split():
+        yield f"mensagem {rev[:7]}", git("show", "-s", "--format=%an%n%ae%n%B", rev).decode("utf8", "replace")
+        for line in git("ls-tree", "-r", rev).decode("utf8", "replace").splitlines():
+            meta, path = line.split("\t", 1)
+            sha = meta.split()[2]
+            if sha not in seen:
+                seen.add(sha)
+                data = git("cat-file", "-p", sha)
+                if b"\0" in data[:4000]:
+                    yield path, "<binário>"
+                else:
+                    yield path, data.decode("utf8", "replace")
+
+
+def main():
+    failures = 0
+    tool = os.environ.get("GITLEAKS") or shutil.which("gitleaks")
+    work = tempfile.mkdtemp(prefix="auditoria-")
+    try:
+        if tool:
+            mirror = Path(work) / "m.git"
+            subprocess.run(["git", "clone", "-q", "--mirror", str(GITDIR), str(mirror)], check=True)
+            head = Path(work) / "head"
+            head.mkdir()
+            subprocess.run(f"git --git-dir={GITDIR} archive HEAD | tar -x -C {head}", shell=True, check=True)
+            for name, cmd in (("histórico", ["git", str(mirror), "--log-opts=--all"]), ("arquivos", ["dir", str(head)])):
+                report = Path(work) / (name + ".json")
+                subprocess.run([tool, *cmd, "--redact=100", "--no-banner", "-r", str(report), "-f", "json"],
+                               capture_output=True)
+                found = json.loads(report.read_text() or "[]") if report.exists() else []
+                print(f"gitleaks {name}: {len(found)} achados")
+                for f in found:
+                    print(f"  {f['RuleID']} {f['File']}:{f['StartLine']}")
+                failures += len(found)
+        else:
+            print("gitleaks: NÃO ENCONTRADO (defina GITLEAKS=...)")
+            failures += 1
+        counts = collections.Counter()
+        for label, text in texts():
+            for name, pattern in RULES.items():
+                for _ in re.finditer(pattern, text):
+                    counts[(name, label)] += 1
+            for token in set(IP.findall(text)) | set(SERIAL.findall(text)):
+                if hashlib.sha256(token.encode()).hexdigest() in BLOCKED:
+                    counts[("valor real bloqueado", label)] += 1
+        total = sum(counts.values())
+        print(f"verificações próprias: {total} ocorrências")
+        for (name, label), n in sorted(counts.items()):
+            print(f"  {name}: {n}x em {label}")
+        failures += total
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    known = hashlib.sha256(b"192.0.2.10").hexdigest()
+    residual = sum(1 for _, text in texts() for t in set(IP.findall(text)) if hashlib.sha256(t.encode()).hexdigest() == known)
+    print(f"informativo: endereço de gerência da OLT (decisão do administrador) em {residual} arquivo(s)/versão(ões)")
+    print("RESULTADO:", "LIMPO" if not failures else f"{failures} PENDÊNCIA(S)")
+    return 1 if failures else 0
+
+
+sys.exit(main())
