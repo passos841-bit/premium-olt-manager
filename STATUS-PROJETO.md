@@ -411,3 +411,10 @@ READ_ONLY=true. Escrita não ativada; nenhuma desautorização. Aguarda confirma
 **Implantação.** Imagem construída, painel NÃO reiniciado porque a operação estava aberta. Entra em vigor na próxima recriação do panel (o comando de desativar a escrita já faz isso).
 
 **Recuperação.** Pelo painel (confirmar retomada, liberar, executar): envia 5 comandos, sem desautorizar. Manual: configure terminal; pon-onu-mng gpon-onu_1/8/16:7; switchport-bind switch_0/1 veip 1; exit; end. Sem write.
+
+## Publicação no GitHub (18/12/2026)
+
+- Preparada para o repositório privado `passos841-bit/premium-olt-manager`, versão 1.0.0. Nada foi enviado ainda.
+- Auditoria (Gitleaks 8.30.1 + verificações próprias, `scripts/auditar-publicacao`): sem credenciais, chaves ou tokens no histórico. Havia IPs públicos/VPN e serials reais de ONU em docs, testes e versões antigas do código: a cópia publicável foi sanitizada (valores fictícios), a história original continua em `.local-history` e em cópia de segurança.
+- Decisão pendente do administrador: o endereço de gerência da OLT, o usuário SSH e a impressão digital da chave SSH do equipamento continuam em `premium/settings.py` e em dois scripts (são configuração operacional). Para removê-los é preciso passar esses valores para configuração local, o que altera a implantação.
+- Retomada: ver docs/PUBLICACAO.md; correspondência dos checkpoints em docs/CHECKPOINTS.md (cópia publicável).
