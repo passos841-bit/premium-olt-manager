@@ -1,5 +1,10 @@
 # Instalação privada
 
+
+## Identidade local da OLT
+
+Host de gerenciamento, porta, usuário SSH e impressão digital da chave do equipamento não ficam no Git. Copie `config/olt-amaro.example.json` para `config/olt-amaro.json` (modo 0600), preencha com os valores reais e só então rode `scripts/enroll-amaro`, que confere a chave em `known_hosts` contra essa impressão digital. Em instalações já vinculadas, o painel lê os mesmos valores do `identity.json` do volume de segredos. Outro local: `PREMIUM_OLT_CONFIG=/caminho/arquivo.json`.
+
 ## O que já foi feito
 
 No host 011 o instalador de laboratório preparou .state/current e .state/local.sqlite3. O comando `scripts/lab status` deve exibir a AMARO desabilitada até o cadastro seguro. O diretório de dados é 0700, o banco local é 0600 e não há conta padrão. A cópia de laboratório é independente de Docker. Atualize-a com `scripts/install-lab` depois de mudar o código. Essa cópia não inicia servidor nem coleta automática. Os testes exercitam o código da árvore de trabalho.

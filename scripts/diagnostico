@@ -9,7 +9,8 @@ ss -lntup
 systemctl is-active wg-quick@wg-amaro
 systemctl is-enabled wg-quick@wg-amaro
 ip -br address show dev wg-amaro
-ip route get 192.0.2.10
+olt=$(python3 -m premium.site host)
+ip route get "$olt"
 wg show wg-amaro latest-handshakes | awk '{ print "Último handshake (epoch)", $2 }'
 ssh -G olt-amaro 2>/dev/null | grep -E '^(hostname|port|stricthostkeychecking|serveraliveinterval|serveralivecountmax|connecttimeout) '
-ssh-keygen -F 192.0.2.10 -f /root/.ssh/known_hosts | ssh-keygen -lf - | cut -d' ' -f1,2
+ssh-keygen -F "$olt" -f /root/.ssh/known_hosts | ssh-keygen -lf - | cut -d' ' -f1,2

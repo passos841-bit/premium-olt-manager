@@ -156,3 +156,11 @@ e foram renumeradas para não colidir com a versão oficial.
 - Painel acessível por domínio próprio atrás de proxy reverso; hosts permitidos sem curinga.
 - Preparação para publicação em repositório privado: .gitignore completo, .env.example fictício, auditoria
   de segredos (scripts/auditar-publicacao), guia de versionamento, commits e autenticação (docs/PUBLICACAO.md).
+
+## Não publicada • identidade da OLT em configuração local
+
+- Host de gerenciamento, porta, usuário SSH e impressão digital da OLT deixam de existir no código e nos scripts.
+  Fontes, em ordem: `PREMIUM_OLT_CONFIG`, `config/olt-amaro.json`, vínculo no volume de segredos. Sem nenhuma,
+  valores fictícios que não conectam. Arquivo inválido ou gravável por outros interrompe a subida.
+- A trava "Identidade da AMARO protegida" e o pino SHA256 da chave do equipamento continuam valendo.
+- A auditoria de publicação passa a barrar host, impressão digital e usuário SSH da OLT.

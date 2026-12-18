@@ -40,6 +40,8 @@ class Service:
 
     def startup(self):
         """Na subida do painel: registra o modo operacional."""
+        if settings.SITE_SOURCE == "fictício":
+            self.db.audit("sistema", "config.ausente", "identidade da OLT fictícia: crie config/olt-amaro.json")
         if writegate.is_open():
             self.db.audit("sistema", "write.enabled", "modo operacional: " + ", ".join(sorted(writegate.olts())))
 

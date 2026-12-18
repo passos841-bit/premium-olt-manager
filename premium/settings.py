@@ -8,15 +8,16 @@ import stat
 from pathlib import Path
 from urllib.parse import quote
 
-from . import writegate
+from . import site, writegate
 
 ROOT = Path(__file__).resolve().parents[1]
 SECRETS = Path(os.getenv("SECRETS_DIR", ROOT / ".state/secrets"))
 BACKUPS = Path(os.getenv("BACKUP_DIR", ROOT / ".state/backups"))
 TEMPLATES = json.loads((ROOT / "templates.json").read_text(encoding="utf-8"))
+_SITE, SITE_SOURCE = site.load()  # host, porta, usuário e impressão digital: configuração local, fora do Git
 AMARO = dict(id="amaro", name="OLT-ZTE-COND-AMARO", manufacturer="ZTE", model="C300",
-             host="192.0.2.10", ssh_port=22, username="usuario-olt", driver="zte-c300",
-             fingerprint="SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+             host=_SITE["host"], ssh_port=_SITE["ssh_port"], username=_SITE["username"], driver="zte-c300",
+             fingerprint=_SITE["fingerprint"],
              legacy=True, enabled=False, timeout=10, interval=900, optical_interval=1800, max_onus=128,
              optical_class="Não confirmada", rx_limit=-27.0, delta_limit=3.0)
 IDENTITY = ("id", "host", "ssh_port", "username", "driver", "manufacturer", "model",

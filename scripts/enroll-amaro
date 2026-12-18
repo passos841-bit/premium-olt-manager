@@ -5,9 +5,11 @@ umask 077
 mkdir -p .state
 key=$(mktemp "$PWD/.state/amaro-key.XXXXXX")
 trap 'rm -f -- "$key"' EXIT
-ssh-keygen -F 192.0.2.10 -f /root/.ssh/known_hosts | awk '$2=="ssh-rsa" {print $1,$2,$3}' > "$key"
+host=$(python3 -m premium.site host)
+fingerprint=$(python3 -m premium.site fingerprint)
+ssh-keygen -F "$host" -f /root/.ssh/known_hosts | awk '$2=="ssh-rsa" {print $1,$2,$3}' > "$key"
 test "$(wc -l < "$key")" -eq 1
-test "$(ssh-keygen -lf "$key" | cut -d' ' -f2)" = 'SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+test "$(ssh-keygen -lf "$key" | cut -d' ' -f2)" = "$fingerprint"
 # Only the pinned public line is staged for the unprivileged container.
 chmod 0444 "$key"
 docker compose run --rm --no-deps -v "$key:/run/known_hosts:ro" provision-secrets device amaro

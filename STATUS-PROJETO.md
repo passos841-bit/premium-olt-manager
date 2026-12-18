@@ -416,5 +416,6 @@ READ_ONLY=true. Escrita não ativada; nenhuma desautorização. Aguarda confirma
 
 - Preparada para o repositório privado `passos841-bit/premium-olt-manager`, versão 1.0.0. Nada foi enviado ainda.
 - Auditoria (Gitleaks 8.30.1 + verificações próprias, `scripts/auditar-publicacao`): sem credenciais, chaves ou tokens no histórico. Havia IPs públicos/VPN e serials reais de ONU em docs, testes e versões antigas do código: a cópia publicável foi sanitizada (valores fictícios), a história original continua em `.local-history` e em cópia de segurança.
-- Decisão pendente do administrador: o endereço de gerência da OLT, o usuário SSH e a impressão digital da chave SSH do equipamento continuam em `premium/settings.py` e em dois scripts (são configuração operacional). Para removê-los é preciso passar esses valores para configuração local, o que altera a implantação.
+- Resolvido (18/12/2026): host de gerenciamento, porta, usuário SSH e impressão digital da OLT saíram do código e dos scripts: ficam em `config/olt-amaro.json` (ignorado pelo Git), em `PREMIUM_OLT_CONFIG` ou no vínculo do volume de segredos (`premium/site.py`). A validação da chave do equipamento não mudou. A produção só passa a usar o código novo quando a imagem for reconstruída; a configuração já existe no volume.
+- Pendente: reescrever o histórico publicado (valores antigos ainda estão nos commits do GitHub). Candidato em /root/premium-olt-manager-publish-v2, aguardando aprovação.
 - Retomada: ver docs/PUBLICACAO.md; correspondência dos checkpoints em docs/CHECKPOINTS.md (cópia publicável).

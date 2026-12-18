@@ -34,6 +34,10 @@ known_hosts*
 *.token
 *.conf.local
 
+# Identidade local da OLT (host, usuário, impressão digital)
+config/*.json
+!config/*.example.json
+
 # Dados de operação: bancos, dumps, backups e evidências
 *.sqlite*
 *.db*

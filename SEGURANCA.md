@@ -77,3 +77,7 @@ Substitui a descrição de trava das fases 21 e 22. Alvo fixo em `premium/writeg
 ## Acesso externo (16/12/2026)
 
 `https://olt.quicks.cc` chega pelo Nginx da VPS, que só aceita endereços da Cloudflare; a porta 8443 continua só em 127.0.0.1. Hosts em `premium/web.py`, sem curinga. Sessão, CSRF, origem e cookie `__Host-` inalterados. O limite de tentativas usa `CF-Connecting-IP` somente para o Host público: se o Nginx deixar de restringir à Cloudflare, esse cabeçalho passa a ser falsificável. Exposto à internet, o limite por conta (5 erros em 15 min) permite a um estranho que saiba o nome de usuário bloquear essa conta temporariamente, inclusive no túnel local. Proteção adicional recomendada: Cloudflare Access ou restrição por IP.
+
+## Identidade da OLT fora do código (18/12/2026)
+
+Host, porta, usuário SSH e impressão digital ficam em configuração local (`premium/site.py`), nunca no Git. A âncora contra alteração pelo painel continua: a OLT `amaro` não aceita mudança desses campos pela API, e o vínculo no volume de segredos (somente leitura no painel) precisa coincidir. O driver continua exigindo `StrictHostKeyChecking=yes` com a chave fixada cujo SHA256 seja a impressão digital cadastrada. Arquivo de configuração gravável por grupo/outros é recusado.

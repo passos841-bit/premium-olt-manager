@@ -16,10 +16,12 @@ RULES = {
     "chave privada ou certificado": r"-----BEGIN [A-Z ]*(PRIVATE KEY|CERTIFICATE)",
     "url com senha": r"(?i)(postgres(ql)?|mysql|redis|amqp|https?)://[^\s:@/{}$]+:[^\s@/{}$]{3,}@",
     "token conhecido": r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-\w+|sk-[A-Za-z0-9]{20,})",
+    "usuário SSH da OLT": r"(?i)(username\W{1,4}zte\b|usu[aá]rio\W{1,4}zte\b)",
     "e-mail": r"(?<![\w.%+-])(?!git@github\.com)[A-Za-z0-9._%+-]+@(?!example\.|anthropic\.com|openai\.com|users\.noreply\.github\.com)[A-Za-z0-9-]+\.[a-z]{2,}",
 }
 IP = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 SERIAL = re.compile(r"\b[A-Z]{4}[0-9A-F]{8}\b")
+FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
 
 
 def git(*args):
@@ -71,7 +73,7 @@ def main():
             for name, pattern in RULES.items():
                 for _ in re.finditer(pattern, text):
                     counts[(name, label)] += 1
-            for token in set(IP.findall(text)) | set(SERIAL.findall(text)):
+            for token in set(IP.findall(text)) | set(SERIAL.findall(text)) | set(FINGERPRINT.findall(text)):
                 if hashlib.sha256(token.encode()).hexdigest() in BLOCKED:
                     counts[("valor real bloqueado", label)] += 1
         total = sum(counts.values())
@@ -81,9 +83,6 @@ def main():
         failures += total
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    known = hashlib.sha256(b"192.0.2.10").hexdigest()
-    residual = sum(1 for _, text in texts() for t in set(IP.findall(text)) if hashlib.sha256(t.encode()).hexdigest() == known)
-    print(f"informativo: endereço de gerência da OLT (decisão do administrador) em {residual} arquivo(s)/versão(ões)")
     print("RESULTADO:", "LIMPO" if not failures else f"{failures} PENDÊNCIA(S)")
     return 1 if failures else 0
 
