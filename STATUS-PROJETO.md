@@ -419,3 +419,11 @@ READ_ONLY=true. Escrita não ativada; nenhuma desautorização. Aguarda confirma
 - Resolvido (18/12/2026): host de gerenciamento, porta, usuário SSH e impressão digital da OLT saíram do código e dos scripts: ficam em `config/olt-amaro.json` (ignorado pelo Git), em `PREMIUM_OLT_CONFIG` ou no vínculo do volume de segredos (`premium/site.py`). A validação da chave do equipamento não mudou. A produção só passa a usar o código novo quando a imagem for reconstruída; a configuração já existe no volume.
 - Pendente: reescrever o histórico publicado (valores antigos ainda estão nos commits do GitHub). Candidato em /root/premium-olt-manager-publish-v2, aguardando aprovação.
 - Retomada: ver docs/PUBLICACAO.md; correspondência dos checkpoints em docs/CHECKPOINTS.md (cópia publicável).
+
+## Estado final (18/12/2026)
+
+- Imagem `premium-olt-manager:0.1.0` reconstruída com a identidade da OLT em configuração local; painel e backup recriados com ela (banco e volumes intactos, escrita só na `amaro`). Health 200 pelo domínio; rotas protegidas exigem autenticação.
+- GitHub (privado, `passos841-bit/premium-olt-manager`): histórico sanitizado publicado, `main` e tag `v1.0.0`, auditoria LIMPA no remoto. Deploy key v2 (`~/.ssh/premium_olt_github_v2`).
+- Dois repositórios: `/root/premium-olt-manager` (produção; história original em `.local-history`, `scripts/git-local`) e `/root/premium-olt-manager-publish-v2` (cópia sanitizada que vai ao GitHub). Mudanças novas entram nos dois; a publicada passa por `scripts/auditar-publicacao`.
+- Pendências: remover a deploy key v1 no GitHub (se ainda listada); alterar velocidade ainda não testada na OLT real; guardar `config/olt-amaro.json` e `/root/premium-git-backups` fora da VPS.
+- Retomada: `scripts/git-local log --oneline`; `docker compose ps`; testes com `python3 -m unittest discover -v`.
