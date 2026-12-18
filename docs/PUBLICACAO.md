@@ -8,7 +8,7 @@ Repositório **privado**: `passos841-bit/premium-olt-manager`. Nada é enviado s
 scripts/auditar-publicacao            # Gitleaks (histórico + arquivos) e verificações próprias, saída censurada
 ```
 
-Ferramenta: Gitleaks de https://github.com/gitleaks/gitleaks/releases, com checksum conferido (`GITLEAKS=/caminho/gitleaks`
+Ferramenta: Gitleaks de https://github.com/gitleaks/gitleaks/releases, com checksum conferido (versão e hash em `docs/GITLEAKS.md`; `GITLEAKS=/caminho/gitleaks`
 se não estiver no PATH). O script sai com erro se achar chave privada, token, URL de banco com senha, e-mail, ou se um
 valor da lista `scripts/auditar-publicacao` (IPs públicos, VPN, serials reais) voltar ao texto. Nunca imprime o valor encontrado.
 
