@@ -42,7 +42,7 @@ A imagem Docker (`premium-olt-manager:0.1.0` no compose) não segue esta tag: mu
 
 Preferida: **chave de implantação SSH** do repositório (acesso só a ele).
 
-1. A chave pública fica em `~/.ssh/premium_olt_github.pub`. No GitHub: repositório → Settings → Deploy keys → Add deploy key → cole a chave → marque *Allow write access*.
+1. A chave pública fica em `~/.ssh/premium_olt_github_v2.pub` (a v1 foi descartada: o GitHub não aceita a mesma chave em dois lugares, então cada repositório novo pede uma chave nova). No GitHub: repositório → Settings → Deploy keys → Add deploy key → cole a chave → marque *Allow write access*.
 2. O repositório publicado usa `core.sshCommand` com essa chave e um `known_hosts` próprio (`~/.ssh/premium_olt_github_known_hosts`), sem tocar em `~/.ssh/config`.
 3. Remoto sempre sem credencial na URL: `git@github.com:passos841-bit/premium-olt-manager.git`.
 
